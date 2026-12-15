@@ -1,4 +1,4 @@
-import { ConflictError, UnauthorizedError } from '../api/client.js';
+import { ApiError } from '../api/client.js';
 
 export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
@@ -23,7 +23,7 @@ export const MAX_BACKOFF_MS = 60_000;
 
 /**
  * Retries a backend call on network errors and 5xx, waiting 1 s, 2 s, 4 s... up to 1 min between tries.
- * A 401 or 409 is final and goes up at once.
+ * Any 4xx is final and goes up at once: the same request would get the same answer.
  */
 export const withRetry = async <T>(
   call: () => Promise<T>,
@@ -33,7 +33,7 @@ export const withRetry = async <T>(
     try {
       return await call();
     } catch (error) {
-      if (error instanceof UnauthorizedError || error instanceof ConflictError) {
+      if (error instanceof ApiError && error.status < 500) {
         throw error;
       }
       const waitMs = Math.min(1000 * 2 ** attempt, MAX_BACKOFF_MS);

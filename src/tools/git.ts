@@ -3,6 +3,10 @@ import { type Exec, run } from './exec.js';
 export const git = (execImpl: Exec, cwd: string, ...args: string[]): Promise<string> =>
   run(execImpl, 'git', args, { cwd });
 
+/** Like `git`, with the output whole: for a diff or a list the backend reads from the start. */
+export const gitFull = (execImpl: Exec, cwd: string, ...args: string[]): Promise<string> =>
+  run(execImpl, 'git', args, { cwd, full: true });
+
 export const gitSucceeds = async (
   execImpl: Exec,
   cwd: string,
@@ -20,8 +24,10 @@ export const changedFiles = async (
   cwd: string,
   base: string,
 ): Promise<string[]> => {
-  const tracked = names(await git(execImpl, cwd, 'diff', '--name-only', base));
-  const untracked = names(await git(execImpl, cwd, 'ls-files', '--others', '--exclude-standard'));
+  const tracked = names(await gitFull(execImpl, cwd, 'diff', '--name-only', base));
+  const untracked = names(
+    await gitFull(execImpl, cwd, 'ls-files', '--others', '--exclude-standard'),
+  );
 
   return [...new Set([...tracked, ...untracked])].sort();
 };

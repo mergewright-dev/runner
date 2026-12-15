@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ConflictError, type RunnerApi, UnauthorizedError } from '../src/api/client.js';
+import { ApiError, ConflictError, type RunnerApi, UnauthorizedError } from '../src/api/client.js';
 import { createPaths } from '../src/config/paths.js';
 import type { JobEnvelope, JobOutcome, ResultBody } from '../src/jobs/types.js';
 import { exec } from '../src/tools/exec.js';
-import { type LoopDeps, runLoop } from '../src/worker/loop.js';
+import {
+  type LoopDeps,
+  logLines,
+  MAX_LOG_LINE_CHARS,
+  MAX_LOG_LINES,
+  runLoop,
+} from '../src/worker/loop.js';
 import { MAX_BACKOFF_MS, withRetry } from '../src/worker/retry.js';
 import { notCalledClaude } from './helpers.js';
 
@@ -93,6 +99,34 @@ describe('runLoop', () => {
 
     expect(results).toEqual([]);
   });
+
+  it('sends the logs in batches the backend accepts', async () => {
+    const { deps, stopper, api, results } = setup({}, async (_job, ctx) => {
+      for (let line = 0; line < MAX_LOG_LINES + 2; line++) {
+        ctx.log(`line ${line}`);
+      }
+      return { ok: true, output: {} };
+    });
+
+    await runLoop(deps, stopper);
+
+    expect(api.progress).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.progress).mock.calls[0]?.[1]).toHaveLength(MAX_LOG_LINES);
+    expect(results[0]?.logs).toEqual([`line ${MAX_LOG_LINES}`, `line ${MAX_LOG_LINES + 1}`]);
+  });
+});
+
+describe('logLines', () => {
+  it('splits an entry on line breaks and cuts the lines that are too long', () => {
+    const long = 'x'.repeat(MAX_LOG_LINE_CHARS + 1);
+
+    expect(logLines(`first\n\n${long}`)).toEqual([
+      'first',
+      '',
+      'x'.repeat(MAX_LOG_LINE_CHARS),
+      'x',
+    ]);
+  });
 });
 
 describe('withRetry', () => {
@@ -115,12 +149,31 @@ describe('withRetry', () => {
     expect(waits).toEqual([1000, 2000, 4000, 8000, 16000, 32000, MAX_BACKOFF_MS, MAX_BACKOFF_MS]);
   });
 
-  it('does not retry 401 or 409', async () => {
-    const sleep = vi.fn(async () => {});
+  it.each([new UnauthorizedError(), new ConflictError(), new ApiError(422, 'invalid')])(
+    'does not retry a 4xx (%o)',
+    async (error) => {
+      const sleep = vi.fn(async () => {});
 
-    await expect(
-      withRetry(async () => Promise.reject(new ConflictError()), { sleep, onRetry: () => {} }),
-    ).rejects.toBeInstanceOf(ConflictError);
-    expect(sleep).not.toHaveBeenCalled();
+      await expect(
+        withRetry(async () => Promise.reject(error), { sleep, onRetry: () => {} }),
+      ).rejects.toBe(error);
+      expect(sleep).not.toHaveBeenCalled();
+    },
+  );
+
+  it('retries a 5xx', async () => {
+    let calls = 0;
+
+    const value = await withRetry(
+      async () => {
+        if (calls++ === 0) {
+          throw new ApiError(503, 'down');
+        }
+        return 'ok';
+      },
+      { sleep: async () => {}, onRetry: () => {} },
+    );
+
+    expect(value).toBe('ok');
   });
 });

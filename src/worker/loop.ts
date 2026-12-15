@@ -9,6 +9,15 @@ import { type Sleep, withRetry } from './retry.js';
 
 export const POLL_INTERVAL_MS = 5_000;
 export const PROGRESS_INTERVAL_MS = 30_000;
+/** The most log lines the backend takes in one request, and the longest line it takes. */
+export const MAX_LOG_LINES = 500;
+export const MAX_LOG_LINE_CHARS = 5_000;
+
+/** Breaks a log entry into lines the backend accepts. */
+export const logLines = (entry: string): string[] =>
+  entry
+    .split('\n')
+    .flatMap((line) => line.match(new RegExp(`.{1,${MAX_LOG_LINE_CHARS}}`, 'gs')) ?? ['']);
 
 export type Stopper = {
   /** Set on the first Ctrl+C: finish the current job, then leave. */
@@ -63,13 +72,14 @@ const runJob = async (
   const signal = AbortSignal.any([stopper.kill, lost.signal]);
 
   const log = (line: string) => {
-    const masked = mask(line);
-    pending.push(masked);
-    deps.print(`  ${masked}`);
+    for (const masked of logLines(mask(line))) {
+      pending.push(masked);
+      deps.print(`  ${masked}`);
+    }
   };
 
   const heartbeat = setInterval(() => {
-    const lines = pending.splice(0);
+    const lines = pending.splice(0, MAX_LOG_LINES);
     deps.api.progress(job.id, lines).catch((error: unknown) => {
       if (error instanceof ConflictError) {
         deps.print(`job #${job.id} was taken back by the backend; stopping it`);
@@ -97,12 +107,16 @@ const runJob = async (
     return;
   }
 
-  const body = maskDeep({
-    ...outcome,
-    duration_ms: Date.now() - startedAt,
-    logs: pending.splice(0),
-  });
   try {
+    while (pending.length > MAX_LOG_LINES) {
+      const lines = pending.splice(0, MAX_LOG_LINES);
+      await retry(() => deps.api.progress(job.id, lines));
+    }
+    const body = maskDeep({
+      ...outcome,
+      duration_ms: Date.now() - startedAt,
+      logs: pending.splice(0),
+    });
     await retry(() => deps.api.result(job.id, body));
     deps.print(`job #${job.id} ${outcome.ok ? 'done' : `failed (${outcome.error_reason})`}`);
   } catch (error) {

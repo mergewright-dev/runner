@@ -8,6 +8,8 @@ export type ExecOptions = {
   timeoutMs?: number;
   input?: string;
   signal?: AbortSignal;
+  /** Keeps the whole output instead of its tail, for output that is parsed and not just shown. */
+  full?: boolean;
   env?: Record<string, string>;
   onLine?: (line: string) => void;
 };
@@ -23,7 +25,22 @@ export type Exec = (command: string, args: string[], options?: ExecOptions) => P
 export const tail = (text: string, max = OUTPUT_TAIL_CHARS): string =>
   text.length > max ? text.slice(text.length - max) : text;
 
-/** Runs a command without throwing on a non-zero exit; stdout and stderr come back interleaved and cut to the tail. */
+/** Stops a subprocess started with `detached` together with everything it spawned. */
+export const killGroup = (pid: number | undefined): void => {
+  if (pid === undefined) {
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    // The group is already gone, or the platform has no process groups: the cancel signal covers it.
+  }
+};
+
+/**
+ * Runs a command without throwing on a non-zero exit; stdout and stderr come back interleaved and cut to the tail.
+ * The command gets its own process group, so a Ctrl+C on the terminal reaches only the runner.
+ */
 export const exec: Exec = async (command, args, options = {}) => {
   const subprocess = execa(command, args, {
     cwd: options.cwd,
@@ -31,11 +48,15 @@ export const exec: Exec = async (command, args, options = {}) => {
     timeout: options.timeoutMs,
     input: options.input,
     cancelSignal: options.signal,
+    detached: true,
     reject: false,
     all: true,
     stripFinalNewline: true,
     env: { GIT_TERMINAL_PROMPT: '0', ...options.env },
   });
+
+  const stop = () => killGroup(subprocess.pid);
+  options.signal?.addEventListener('abort', stop, { once: true });
 
   if (options.onLine) {
     for await (const line of subprocess.iterable({ from: 'all' })) {
@@ -44,10 +65,12 @@ export const exec: Exec = async (command, args, options = {}) => {
   }
 
   const result = await subprocess;
+  options.signal?.removeEventListener('abort', stop);
+  const output = result.all ?? '';
 
   return {
     exitCode: result.exitCode ?? 1,
-    output: tail(result.all ?? ''),
+    output: options.full ? output : tail(output),
     timedOut: result.timedOut,
   };
 };

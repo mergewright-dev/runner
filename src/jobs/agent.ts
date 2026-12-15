@@ -1,4 +1,4 @@
-import { changedFiles, git, gitSucceeds } from '../tools/git.js';
+import { changedFiles, git, gitFull, gitSucceeds } from '../tools/git.js';
 import type { AgentPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
 import { requireWorktree } from './worktree.js';
@@ -91,7 +91,7 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     ok: true,
     output,
     files_changed: await changedFiles(ctx.exec, worktree, base),
-    diff: await git(ctx.exec, worktree, 'diff', base),
+    diff: await gitFull(ctx.exec, worktree, 'diff', base),
     ...tokens,
   };
 };

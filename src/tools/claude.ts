@@ -1,6 +1,6 @@
 import { basename, isAbsolute, relative } from 'node:path';
 import { execa } from 'execa';
-import { tail } from './exec.js';
+import { killGroup, tail } from './exec.js';
 
 export type ClaudeRequest = {
   cwd: string;
@@ -203,9 +203,12 @@ export const runClaude: RunClaude = async (request) => {
     cwd: request.cwd,
     input: request.prompt,
     cancelSignal: request.signal,
+    detached: true,
     reject: false,
     stderr: 'pipe',
   });
+  const stop = () => killGroup(subprocess.pid);
+  request.signal.addEventListener('abort', stop, { once: true });
   let budgetExceeded = false;
 
   for await (const line of subprocess.iterable()) {
@@ -219,6 +222,7 @@ export const runClaude: RunClaude = async (request) => {
   }
 
   const result = await subprocess;
+  request.signal.removeEventListener('abort', stop);
   const tokens = { tokens: stream.tokens };
 
   if (budgetExceeded) {

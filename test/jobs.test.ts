@@ -6,6 +6,7 @@ import { createPaths } from '../src/config/paths.js';
 import { parseAgentJson } from '../src/jobs/agent.js';
 import { executeJob } from '../src/jobs/execute.js';
 import type { RunClaude } from '../src/tools/claude.js';
+import { exec, OUTPUT_TAIL_CHARS } from '../src/tools/exec.js';
 import { configureIdentity, createContext, createOrigin, gitIn, withFakeGh } from './helpers.js';
 
 const job = (type: string, payload: object, id = 1) => ({ id, type, step: type, payload });
@@ -27,6 +28,27 @@ const prepared = async (overrides = {}) => {
 
   return { ctx, origin, outcome, worktree };
 };
+
+describe('exec', () => {
+  it('runs the command in a process group of its own', async () => {
+    const own = await exec('ps', ['-o', 'pgid=', '-p', String(process.pid)]);
+    const child = await exec('ps -o pgid= -p $$', [], { shell: true });
+
+    expect(child.exitCode).toBe(0);
+    expect(child.output.trim()).not.toBe(own.output.trim());
+  });
+
+  it('stops the command and what it spawned when the signal aborts', async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 100);
+    const startedAt = Date.now();
+
+    const result = await exec('sleep 30 & wait', [], { shell: true, signal: controller.signal });
+
+    expect(result.exitCode).not.toBe(0);
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+  });
+});
 
 describe('executeJob', () => {
   it('refuses an unknown type or an invalid payload without running anything', async () => {
@@ -227,6 +249,26 @@ describe('agent', () => {
       tokens_out: 30,
     });
     expect(outcome.diff).toContain('+hello');
+  });
+
+  it('returns a diff longer than the output tail from its start', async () => {
+    const writingClaude: RunClaude = async (request) => {
+      await writeFile(join(request.cwd, 'big.txt'), 'line\n'.repeat(OUTPUT_TAIL_CHARS));
+      return {
+        status: 'completed',
+        text: '{}',
+        tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+      };
+    };
+    const { ctx } = await prepared({ runClaude: writingClaude });
+
+    const outcome = await executeJob(
+      job('agent', { execution_id: 7, prompt: 'do it', tools: ['Edit'], max_tokens: 1000 }),
+      ctx,
+    );
+
+    expect(outcome.diff?.startsWith('diff --git')).toBe(true);
+    expect(outcome.diff?.length).toBeGreaterThan(OUTPUT_TAIL_CHARS);
   });
 
   it('resets the worktree to base_ref before running', async () => {
