@@ -1,3 +1,4 @@
+import { basename, isAbsolute, relative } from 'node:path';
 import { execa } from 'execa';
 import { tail } from './exec.js';
 
@@ -36,8 +37,66 @@ type StreamEvent = {
   message?: {
     id?: string;
     usage?: Usage;
-    content?: { type: string; text?: string; name?: string }[];
+    content?: ToolBlock[];
   };
+};
+
+type ToolBlock = {
+  type: string;
+  text?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+};
+
+const MAX_TARGET = 120;
+
+const clip = (text: string, max = MAX_TARGET): string => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+};
+
+const relativePath = (path: string, root?: string): string => {
+  if (!isAbsolute(path)) {
+    return path;
+  }
+  if (root) {
+    const rel = relative(root, path);
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) {
+      return rel;
+    }
+  }
+
+  return basename(path);
+};
+
+const text = (value: unknown): string | null =>
+  typeof value === 'string' && value.length > 0 ? value : null;
+
+/** Describes a tool call by its name and target only; never reads content fields. */
+const describeTool = (block: ToolBlock, root?: string): string | null => {
+  if (!block.name) {
+    return null;
+  }
+  const input = block.input ?? {};
+  const base = `agent: ${block.name}`;
+  let target: string | null = null;
+
+  if (block.name === 'Read' || block.name === 'Edit' || block.name === 'Write') {
+    const path = text(input.file_path);
+    target = path ? clip(relativePath(path, root)) : null;
+  } else if (block.name === 'Grep') {
+    const pattern = text(input.pattern);
+    const dir = text(input.path);
+    const where = dir ? relativePath(dir, root) : text(input.glob);
+    const parts = [pattern ? `"${clip(pattern)}"` : null, where ? clip(where) : null];
+    target = parts.filter(Boolean).join(' ') || null;
+  } else if (block.name === 'Glob') {
+    const pattern = text(input.pattern);
+    target = pattern ? clip(pattern) : null;
+  }
+
+  return target ? `${base} ${target}` : base;
 };
 
 const count = (usage: Usage): Tokens => ({
@@ -60,13 +119,15 @@ export class ClaudeStream {
   private readonly usageByMessage = new Map<string, Tokens>();
   private finalUsage: Tokens | null = null;
 
-  /** Returns a short human line for the log, or null when the event has nothing worth showing. */
-  push(line: string): string | null {
+  constructor(private readonly cwd?: string) {}
+
+  /** Returns the short human log lines of the event: one per tool call, none when nothing to show. */
+  push(line: string): string[] {
     let event: StreamEvent;
     try {
       event = JSON.parse(line) as StreamEvent;
     } catch {
-      return line;
+      return [line];
     }
 
     if (event.type === 'assistant' && event.message) {
@@ -74,9 +135,11 @@ export class ClaudeStream {
       if (usage && id) {
         this.usageByMessage.set(id, count(usage));
       }
-      const tool = content.find((block) => block.type === 'tool_use');
 
-      return tool?.name ? `agent: ${tool.name}` : null;
+      return content
+        .filter((block) => block.type === 'tool_use')
+        .map((block) => describeTool(block, this.cwd))
+        .filter((entry): entry is string => entry !== null);
     }
 
     if (event.type === 'result') {
@@ -90,7 +153,7 @@ export class ClaudeStream {
       }
     }
 
-    return null;
+    return [];
   }
 
   get tokens(): Tokens {
@@ -135,7 +198,7 @@ export const claudeArgs = (request: Pick<ClaudeRequest, 'tools' | 'model'>): str
 ];
 
 export const runClaude: RunClaude = async (request) => {
-  const stream = new ClaudeStream();
+  const stream = new ClaudeStream(request.cwd);
   const subprocess = execa('claude', claudeArgs(request), {
     cwd: request.cwd,
     input: request.prompt,
@@ -146,8 +209,7 @@ export const runClaude: RunClaude = async (request) => {
   let budgetExceeded = false;
 
   for await (const line of subprocess.iterable()) {
-    const logLine = stream.push(line);
-    if (logLine) {
+    for (const logLine of stream.push(line)) {
       request.onLine(logLine);
     }
     if (stream.budgeted > request.maxTokens && !budgetExceeded) {

@@ -45,13 +45,67 @@ describe('ClaudeStream', () => {
     expect(stream.budgeted).toBe(2600);
   });
 
-  it('turns tool calls into log lines', () => {
-    const stream = new ClaudeStream();
+  const tool = (name: string, input?: object) => ({ type: 'tool_use', name, input });
+  const lines = (blocks: object[], cwd = '/work/tree') =>
+    new ClaudeStream(cwd).push(assistant('m1', {}, blocks));
 
-    expect(stream.push(assistant('m1', {}, [{ type: 'tool_use', name: 'Read' }]))).toBe(
-      'agent: Read',
-    );
-    expect(stream.push(assistant('m2', {}, [{ type: 'text', text: 'hi' }]))).toBeNull();
+  it('shows the target of each tool', () => {
+    expect(lines([tool('Read', { file_path: '/work/tree/a/b.ts' })])).toEqual([
+      'agent: Read a/b.ts',
+    ]);
+    expect(lines([tool('Edit', { file_path: '/work/tree/a.ts' })])).toEqual(['agent: Edit a.ts']);
+    expect(lines([tool('Write', { file_path: '/work/tree/n.md' })])).toEqual(['agent: Write n.md']);
+    expect(lines([tool('Grep', { pattern: 'conclude', path: '/work/tree/src' })])).toEqual([
+      'agent: Grep "conclude" src',
+    ]);
+    expect(lines([tool('Grep', { pattern: 'x', glob: '*.ts' })])).toEqual(['agent: Grep "x" *.ts']);
+    expect(lines([tool('Glob', { pattern: '**/*.ts' })])).toEqual(['agent: Glob **/*.ts']);
+  });
+
+  it('shows only the name of unknown tools or tools without input', () => {
+    expect(lines([tool('Bash', { command: 'echo secret' })])).toEqual(['agent: Bash']);
+    expect(lines([tool('Read')])).toEqual(['agent: Read']);
+    expect(lines([tool('Read', { file_path: 3 })])).toEqual(['agent: Read']);
+  });
+
+  it('logs every tool_use of a message, ignoring text blocks', () => {
+    expect(
+      lines([
+        tool('Read', { file_path: 'a.ts' }),
+        { type: 'text', text: 'hi' },
+        tool('Glob', { pattern: '*.md' }),
+      ]),
+    ).toEqual(['agent: Read a.ts', 'agent: Glob *.md']);
+    expect(lines([{ type: 'text', text: 'hi' }])).toEqual([]);
+  });
+
+  it('keeps only the file name for paths outside the worktree', () => {
+    expect(lines([tool('Read', { file_path: '/Users/someone/secret/key.txt' })])).toEqual([
+      'agent: Read key.txt',
+    ]);
+    expect(lines([tool('Read', { file_path: '/work/tree-other/key.txt' })])).toEqual([
+      'agent: Read key.txt',
+    ]);
+  });
+
+  it('truncates long targets', () => {
+    const [line] = lines([tool('Grep', { pattern: 'a'.repeat(500) })]);
+
+    expect(line).toBe(`agent: Grep "${'a'.repeat(120)}…"`);
+    expect(line?.length).toBeLessThan(150);
+  });
+
+  it('never logs file content', () => {
+    const out = lines([
+      tool('Edit', { file_path: 'a.ts', old_string: 'OLD-SECRET', new_string: 'NEW-SECRET' }),
+      tool('Write', { file_path: 'b.ts', content: 'CONTENT-SECRET' }),
+    ]).join('\n');
+
+    expect(out).toBe('agent: Edit a.ts\nagent: Write b.ts');
+  });
+
+  it('turns a line that is not JSON into itself', () => {
+    expect(new ClaudeStream().push('plain')).toEqual(['plain']);
   });
 
   it('keeps the final text of a successful run', () => {
