@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.1.1
+
+### Patch Changes
+
+- 11b0ace: The runner is published to npm as `@mergewright-dev/runner`, built and released from its public repository with provenance.
+
 ## 0.1.0
 
 ### Minor Changes
