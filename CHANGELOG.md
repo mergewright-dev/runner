@@ -1,5 +1,16 @@
 # @mergewright-dev/runner
 
+## 0.5.0
+
+### Minor Changes
+
+- 42d77c6: Add the `mergewright logout` command, which deletes the local config.
+
+### Patch Changes
+
+- b85af35: The doctor command checks the Node version against the runner's engines range.
+- 364eaf7: Keep the running job alive on the first Ctrl+C, stop retrying 4xx answers, send logs in batches the backend accepts and return the whole diff of an agent job.
+
 ## 0.4.0
 
 ### Minor Changes
