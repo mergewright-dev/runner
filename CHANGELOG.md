@@ -1,5 +1,16 @@
 # @mergewright-dev/runner
 
+## 0.4.0
+
+### Minor Changes
+
+- 440a6eb: The `conclude` mode of the `sync` job takes three lists from the backend: `conflicted`, `allowed` and `renames`.
+
+  - The files in conflict come from `conflicted`, not from the git index, which may no longer hold them after the agent ran. A file in conflict is never reported as `touched`, and a leftover marker in it is always found.
+  - A new or changed file outside the conflict is accepted when it matches a glob of `allowed`, and goes into the merge commit. Any other file is still refused.
+  - Each rename between allowed paths is applied: the old file is removed when the new one exists, or moved when it does not.
+  - Listing the changed files no longer touches the git index, and the `agent` job leaves the index alone while a merge is open.
+
 ## 0.3.0
 
 ### Minor Changes
