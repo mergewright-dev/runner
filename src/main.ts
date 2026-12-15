@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { doctor } from './cli/doctor.js';
 import { login } from './cli/login.js';
+import { logout } from './cli/logout.js';
 import { start } from './cli/start.js';
 import { version } from './cli/version.js';
 import { createPaths } from './config/paths.js';
@@ -18,6 +19,11 @@ program
   .requiredOption('--url <url>', 'backend URL')
   .requiredOption('--token <token>', 'runner token shown in the panel')
   .action((options: { url: string; token: string }) => login(paths, options));
+
+program
+  .command('logout')
+  .description('Delete the saved backend URL and runner token')
+  .action(() => logout(paths));
 
 program
   .command('doctor')
