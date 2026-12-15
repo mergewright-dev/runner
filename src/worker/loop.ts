@@ -1,0 +1,114 @@
+import { ConflictError, type RunnerApi } from '../api/client.js';
+import type { Paths } from '../config/paths.js';
+import { executeJob } from '../jobs/execute.js';
+import type { JobEnvelope, JobOutcome } from '../jobs/types.js';
+import { mask, maskDeep } from '../mask/mask.js';
+import type { RunClaude } from '../tools/claude.js';
+import type { Exec } from '../tools/exec.js';
+import { type Sleep, withRetry } from './retry.js';
+
+export const POLL_INTERVAL_MS = 5_000;
+export const PROGRESS_INTERVAL_MS = 30_000;
+
+export type Stopper = {
+  /** Set on the first Ctrl+C: finish the current job, then leave. */
+  readonly stop: AbortSignal;
+  /** Set on the second Ctrl+C: kill the current job now. */
+  readonly kill: AbortSignal;
+};
+
+export type LoopDeps = {
+  api: RunnerApi;
+  version: string;
+  paths: Paths;
+  exec: Exec;
+  runClaude: RunClaude;
+  sleep: Sleep;
+  print: (line: string) => void;
+  execute?: typeof executeJob;
+};
+
+export const runLoop = async (deps: LoopDeps, stopper: Stopper): Promise<void> => {
+  const retry = <T>(call: () => Promise<T>) =>
+    withRetry(call, {
+      sleep: deps.sleep,
+      onRetry: (error, waitMs) =>
+        deps.print(
+          `backend unreachable (${error instanceof Error ? error.message : error}); retrying in ${waitMs / 1000}s`,
+        ),
+    });
+
+  deps.print(`runner ${deps.version} waiting for jobs`);
+  while (!stopper.stop.aborted) {
+    const job = await retry(() => deps.api.next(deps.version));
+    if (job === null) {
+      await deps.sleep(POLL_INTERVAL_MS, stopper.stop);
+      continue;
+    }
+    await runJob(job, deps, stopper, retry);
+  }
+  deps.print('runner stopped');
+};
+
+const runJob = async (
+  job: JobEnvelope,
+  deps: LoopDeps,
+  stopper: Stopper,
+  retry: <T>(call: () => Promise<T>) => Promise<T>,
+): Promise<void> => {
+  deps.print(`job #${job.id} ${job.type} (${job.step}) started`);
+  const startedAt = Date.now();
+  const pending: string[] = [];
+  const lost = new AbortController();
+  const signal = AbortSignal.any([stopper.kill, lost.signal]);
+
+  const log = (line: string) => {
+    const masked = mask(line);
+    pending.push(masked);
+    deps.print(`  ${masked}`);
+  };
+
+  const heartbeat = setInterval(() => {
+    const lines = pending.splice(0);
+    deps.api.progress(job.id, lines).catch((error: unknown) => {
+      if (error instanceof ConflictError) {
+        deps.print(`job #${job.id} was taken back by the backend; stopping it`);
+        lost.abort();
+      } else {
+        pending.unshift(...lines);
+      }
+    });
+  }, PROGRESS_INTERVAL_MS);
+
+  let outcome: JobOutcome;
+  try {
+    outcome = await (deps.execute ?? executeJob)(job, {
+      paths: deps.paths,
+      exec: deps.exec,
+      runClaude: deps.runClaude,
+      log,
+      signal,
+    });
+  } finally {
+    clearInterval(heartbeat);
+  }
+
+  if (lost.signal.aborted || stopper.kill.aborted) {
+    return;
+  }
+
+  const body = maskDeep({
+    ...outcome,
+    duration_ms: Date.now() - startedAt,
+    logs: pending.splice(0),
+  });
+  try {
+    await retry(() => deps.api.result(job.id, body));
+    deps.print(`job #${job.id} ${outcome.ok ? 'done' : `failed (${outcome.error_reason})`}`);
+  } catch (error) {
+    if (!(error instanceof ConflictError)) {
+      throw error;
+    }
+    deps.print(`job #${job.id} result refused: the backend took the job back`);
+  }
+};

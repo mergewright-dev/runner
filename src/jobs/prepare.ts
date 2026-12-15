@@ -1,0 +1,64 @@
+import { existsSync } from 'node:fs';
+import { mkdir, rm } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { git, gitSucceeds } from '../tools/git.js';
+import type { PreparePayload } from './schemas.js';
+import type { JobContext, JobOutcome } from './types.js';
+
+export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise<JobOutcome> => {
+  const repo = ctx.paths.repo(payload.repo_url);
+  const worktree = ctx.paths.worktree(payload.execution_id);
+
+  if (existsSync(repo)) {
+    ctx.log(`fetching ${payload.repo_url}`);
+    await git(ctx.exec, repo, 'fetch', '--prune', 'origin');
+  } else {
+    ctx.log(`cloning ${payload.repo_url}`);
+    await mkdir(dirname(repo), { recursive: true });
+    await git(ctx.exec, dirname(repo), 'clone', '--no-checkout', payload.repo_url, repo);
+  }
+
+  if (
+    existsSync(worktree) &&
+    (await git(ctx.exec, worktree, 'rev-parse', '--abbrev-ref', 'HEAD')) !== payload.branch
+  ) {
+    ctx.log(`worktree is on another branch; recreating it on ${payload.branch}`);
+    await rm(worktree, { recursive: true, force: true });
+  }
+
+  if (!existsSync(worktree)) {
+    await git(ctx.exec, repo, 'worktree', 'prune');
+    for (const stale of await worktreesOn(ctx, repo, payload.branch)) {
+      ctx.log(`removing the worktree of an earlier execution at ${stale}`);
+      await git(ctx.exec, repo, 'worktree', 'remove', '--force', stale);
+    }
+    const remoteBranch = `origin/${payload.branch}`;
+    const start = (await gitSucceeds(
+      ctx.exec,
+      repo,
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      remoteBranch,
+    ))
+      ? remoteBranch
+      : `origin/${payload.base_branch}`;
+    ctx.log(`creating worktree on ${payload.branch} from ${start}`);
+    await mkdir(dirname(worktree), { recursive: true });
+    await git(ctx.exec, repo, 'worktree', 'add', '-B', payload.branch, worktree, start);
+  }
+
+  return {
+    ok: true,
+    output: { worktree, head_sha: await git(ctx.exec, worktree, 'rev-parse', 'HEAD') },
+  };
+};
+
+/** The worktrees of the repository that have `branch` checked out. */
+const worktreesOn = async (ctx: JobContext, repo: string, branch: string): Promise<string[]> => {
+  const blocks = (await git(ctx.exec, repo, 'worktree', 'list', '--porcelain')).split('\n\n');
+
+  return blocks
+    .filter((block) => block.split('\n').includes(`branch refs/heads/${branch}`))
+    .map((block) => (block.split('\n')[0] ?? '').replace(/^worktree /, ''));
+};

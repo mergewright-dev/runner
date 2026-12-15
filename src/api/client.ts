@@ -1,0 +1,72 @@
+import type { Config } from '../config/config.js';
+import type { JobEnvelope, ResultBody } from '../jobs/types.js';
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class UnauthorizedError extends ApiError {
+  constructor() {
+    super(401, 'Invalid or revoked token. Run `mergewright login` with a new token.');
+  }
+}
+
+export class ConflictError extends ApiError {
+  constructor() {
+    super(409, 'The job is no longer dispatched to this runner.');
+  }
+}
+
+export type RunnerApi = {
+  next: (version: string) => Promise<JobEnvelope | null>;
+  progress: (jobId: number, lines: string[]) => Promise<void>;
+  result: (jobId: number, body: ResultBody) => Promise<void>;
+};
+
+const REQUEST_TIMEOUT_MS = 30_000;
+
+export const createApi = (config: Config, fetchImpl: typeof fetch = fetch): RunnerApi => {
+  const post = async (path: string, body: unknown): Promise<Response> => {
+    const response = await fetchImpl(new URL(`/api/runner/${path}`, config.url), {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.token}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+
+    if (response.status === 401) {
+      throw new UnauthorizedError();
+    }
+    if (response.status === 409) {
+      throw new ConflictError();
+    }
+    if (!response.ok) {
+      throw new ApiError(response.status, `Backend answered ${response.status} on ${path}`);
+    }
+
+    return response;
+  };
+
+  return {
+    next: async (version) => {
+      const response = await post('jobs/next', { version });
+
+      return response.status === 204 ? null : ((await response.json()) as JobEnvelope);
+    },
+    progress: async (jobId, lines) => {
+      await post(`jobs/${jobId}/progress`, { lines });
+    },
+    result: async (jobId, body) => {
+      await post(`jobs/${jobId}/result`, body);
+    },
+  };
+};

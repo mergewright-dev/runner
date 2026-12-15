@@ -1,0 +1,83 @@
+import { changedFiles, git } from '../tools/git.js';
+import type { AgentPayload } from './schemas.js';
+import { failure, type JobContext, type JobOutcome } from './types.js';
+import { requireWorktree } from './worktree.js';
+
+const asObject = (candidate: string): Record<string, unknown> | null => {
+  try {
+    const value: unknown = JSON.parse(candidate.trim());
+
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Takes the JSON object the agent ended with, also when it is wrapped in a ```json fence.
+ * The fence runs to the last closing fence, because the JSON strings may hold fences of their own.
+ */
+export const parseAgentJson = (text: string): Record<string, unknown> | null => {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*)```/)?.[1];
+  const first = text.indexOf('{');
+  const last = text.lastIndexOf('}');
+
+  return (
+    asObject(text) ??
+    (fenced === undefined ? null : asObject(fenced)) ??
+    (first !== -1 && last > first ? asObject(text.slice(first, last + 1)) : null)
+  );
+};
+
+export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<JobOutcome> => {
+  const worktree = requireWorktree(payload.execution_id, ctx);
+  const base = payload.base_ref ?? 'HEAD';
+
+  if (payload.base_ref) {
+    ctx.log(`resetting worktree to ${payload.base_ref}`);
+    await git(ctx.exec, worktree, 'reset', '--hard', payload.base_ref);
+    await git(ctx.exec, worktree, 'clean', '-fd');
+  }
+
+  const claude = await ctx.runClaude({
+    cwd: worktree,
+    prompt: payload.prompt,
+    tools: payload.tools,
+    maxTokens: payload.max_tokens,
+    model: payload.model,
+    signal: ctx.signal,
+    onLine: ctx.log,
+  });
+  const tokens = {
+    tokens_in: claude.tokens.in,
+    tokens_cache_write: claude.tokens.cacheWrite,
+    tokens_cache_read: claude.tokens.cacheRead,
+    tokens_out: claude.tokens.out,
+  };
+
+  if (claude.status !== 'completed') {
+    ctx.log(claude.message);
+
+    return {
+      ...failure(claude.status === 'budget_exceeded' ? 'budget_exceeded' : 'unknown'),
+      ...tokens,
+    };
+  }
+
+  const output = parseAgentJson(claude.text);
+  if (output === null) {
+    ctx.log('the agent did not end with a JSON object');
+
+    return { ...failure('invalid_output', { text: claude.text }), ...tokens };
+  }
+
+  return {
+    ok: true,
+    output,
+    files_changed: await changedFiles(ctx.exec, worktree, base),
+    diff: await git(ctx.exec, worktree, 'diff', base),
+    ...tokens,
+  };
+};
