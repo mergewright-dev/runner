@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.2.0
+
+### Minor Changes
+
+- deccb46: Novo job `sync`: traz a branch base para o branch da execução com `git merge`, sem agente e sem push, e devolve `up_to_date`, `merged` ou `conflict`.
+
 ## 0.1.1
 
 ### Patch Changes
