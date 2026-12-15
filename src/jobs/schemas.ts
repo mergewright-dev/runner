@@ -51,7 +51,7 @@ export const publishSchema = z.object({
 export const syncSchema = z.object({
   ...base,
   base_branch: branchName,
-  mode: z.enum(['merge']).default('merge'),
+  mode: z.enum(['merge', 'keep_conflicts', 'conclude']).default('merge'),
 });
 
 export type SyncPayload = z.infer<typeof syncSchema>;

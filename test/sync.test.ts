@@ -100,6 +100,103 @@ describe('sync', () => {
     expect(mergeHead.exitCode).not.toBe(0);
   });
 
+  describe('resolving a conflict', () => {
+    const conflicting = async () => {
+      const fixture = await setup();
+      await commitOnBranch(fixture.worktree, 'README.md', '# branch\n');
+      await landOnMain(fixture.origin, 'README.md', '# main\n');
+
+      return fixture;
+    };
+    const runMode = (ctx: Awaited<ReturnType<typeof createContext>>, mode: string) =>
+      executeJob(job('sync', { execution_id: 7, base_branch: 'main', mode }), ctx);
+    const mergeHead = async (ctx: Awaited<ReturnType<typeof createContext>>, worktree: string) =>
+      (await ctx.exec('git', ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], { cwd: worktree }))
+        .exitCode === 0;
+
+    it('keeps the merge open with the markers and lists the files and hunks', async () => {
+      const { ctx, worktree } = await conflicting();
+
+      const outcome = await runMode(ctx, 'keep_conflicts');
+
+      expect(outcome.output).toMatchObject({
+        status: 'conflict',
+        merge_in_progress: true,
+        files: ['README.md'],
+        conflicts: [{ path: 'README.md', hunks: [expect.stringContaining('<<<<<<< HEAD')] }],
+      });
+      expect(await mergeHead(ctx, worktree)).toBe(true);
+    });
+
+    it('concludes a resolved merge with two parents and only what the branch changed', async () => {
+      const { ctx, worktree } = await conflicting();
+      await runMode(ctx, 'keep_conflicts');
+      await writeFile(join(worktree, 'README.md'), '# branch\n# main\n');
+
+      const outcome = await runMode(ctx, 'conclude');
+
+      expect(outcome.ok).toBe(true);
+      expect(outcome.output).toMatchObject({ status: 'merged', resolved: true });
+      expect(outcome.output?.head_sha).toBe(await gitIn(worktree, 'rev-parse', 'HEAD'));
+      expect(await gitIn(worktree, 'rev-list', '--merges', '--count', 'HEAD')).toBe('1');
+      expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
+      expect(outcome.files_changed).toEqual(['README.md']);
+      expect(outcome.diff).toContain('# branch');
+    });
+
+    it('refuses leftover markers and keeps the merge open', async () => {
+      const { ctx, worktree } = await conflicting();
+      await runMode(ctx, 'keep_conflicts');
+
+      const outcome = await runMode(ctx, 'conclude');
+
+      expect(outcome).toMatchObject({
+        ok: true,
+        output: { status: 'unresolved', files: ['README.md'] },
+      });
+      expect(await mergeHead(ctx, worktree)).toBe(true);
+    });
+
+    it('refuses a change to a file without conflict and keeps the merge open', async () => {
+      const { ctx, worktree } = await conflicting();
+      await runMode(ctx, 'keep_conflicts');
+      await writeFile(join(worktree, 'README.md'), '# both\n');
+      await writeFile(join(worktree, 'stray.txt'), 'new\n');
+
+      const outcome = await runMode(ctx, 'conclude');
+
+      expect(outcome).toMatchObject({
+        ok: true,
+        output: { status: 'unresolved', files: [], touched: ['stray.txt'] },
+      });
+      expect(await mergeHead(ctx, worktree)).toBe(true);
+    });
+
+    it('amends the merge commit when run again after the merge was committed', async () => {
+      const { ctx, worktree } = await conflicting();
+      await runMode(ctx, 'keep_conflicts');
+      await writeFile(join(worktree, 'README.md'), '# both\n');
+      const first = await runMode(ctx, 'conclude');
+      await writeFile(join(worktree, 'README.md'), '# both fixed\n');
+
+      const second = await runMode(ctx, 'conclude');
+
+      expect(second.output).toMatchObject({ status: 'merged' });
+      expect(second.output?.head_sha).not.toBe(first.output?.head_sha);
+      expect(await gitIn(worktree, 'rev-list', '--merges', '--count', 'HEAD')).toBe('1');
+      expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
+    });
+
+    it('still aborts the merge by default', async () => {
+      const { ctx, worktree } = await conflicting();
+
+      const outcome = await runSync(ctx);
+
+      expect(outcome.output?.merge_in_progress).toBeUndefined();
+      expect(await mergeHead(ctx, worktree)).toBe(false);
+    });
+  });
+
   it('refuses to merge over uncommitted changes', async () => {
     const { ctx, worktree } = await setup();
     await writeFile(join(worktree, 'loose.txt'), 'x');
