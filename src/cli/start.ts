@@ -3,6 +3,7 @@ import { readConfig } from '../config/config.js';
 import { createPaths, type Paths } from '../config/paths.js';
 import { runClaude } from '../tools/claude.js';
 import { exec } from '../tools/exec.js';
+import { cleanWorktrees } from '../worker/cleanup.js';
 import { runLoop } from '../worker/loop.js';
 import { sleep } from '../worker/retry.js';
 import { createUsageTracker } from '../worker/usage.js';
@@ -24,17 +25,22 @@ export const start = async (paths: Paths): Promise<void> => {
     stop.abort();
   });
 
+  const api = createApi(config);
+  const backendPaths = createPaths(paths.home, config.url);
+  const print = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
+
   try {
+    await cleanWorktrees({ api, paths: backendPaths, exec, print });
     await runLoop(
       {
-        api: createApi(config),
+        api,
         version,
-        paths: createPaths(paths.home, config.url),
+        paths: backendPaths,
         exec,
         runClaude: usage.runClaude,
         usage,
         sleep,
-        print: (line) => console.log(`${new Date().toISOString()} ${line}`),
+        print,
       },
       { stop: stop.signal, kill: kill.signal },
     );

@@ -48,6 +48,32 @@ describe('createApi', () => {
     expect(JSON.parse(String(init.body))).toEqual({ usage });
   });
 
+  it('asks which worktrees can be removed and returns the ids', async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ execution_ids: [2, 9] }));
+
+    expect(await createApi(config, fetchImpl).removableWorktrees([2, 5, 9])).toEqual([2, 9]);
+
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(url.toString()).toBe('https://mergewright.test/api/runner/worktrees/removable');
+    expect(JSON.parse(String(init.body))).toEqual({ execution_ids: [2, 5, 9] });
+  });
+
+  it.each([
+    ['a body that is not JSON', new Response('<html>', { status: 200 })],
+    ['a body without the list', Response.json({ ids: [2] })],
+    ['ids that are not integers', Response.json({ execution_ids: ['2'] })],
+  ])('refuses %s as the removable worktrees', async (_name, response) => {
+    const api = createApi(config, async () => response);
+
+    await expect(api.removableWorktrees([2])).rejects.toThrow('unexpected format');
+  });
+
+  it('maps 404 from a backend without the route to ApiError', async () => {
+    const api = createApi(config, async () => new Response('', { status: 404 }));
+
+    await expect(api.removableWorktrees([2])).rejects.toBeInstanceOf(ApiError);
+  });
+
   it.each([
     [401, UnauthorizedError],
     [409, ConflictError],

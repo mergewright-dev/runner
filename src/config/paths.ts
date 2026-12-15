@@ -6,6 +6,8 @@ export type Paths = {
   home: string;
   config: string;
   repo: (repoUrl: string) => string;
+  /** The folder that holds the worktrees of the executions of this backend, one per execution id. */
+  worktrees: string;
   worktree: (executionId: number) => string;
 };
 
@@ -15,9 +17,14 @@ const shortHash = (value: string) => createHash('sha256').update(value).digest('
 export const createPaths = (
   home = process.env.MERGEWRIGHT_HOME ?? join(homedir(), '.mergewright'),
   backendUrl = '',
-): Paths => ({
-  home,
-  config: join(home, 'config.json'),
-  repo: (repoUrl) => join(home, 'repos', shortHash(repoUrl)),
-  worktree: (executionId) => join(home, 'worktrees', shortHash(backendUrl), String(executionId)),
-});
+): Paths => {
+  const worktrees = join(home, 'worktrees', shortHash(backendUrl));
+
+  return {
+    home,
+    config: join(home, 'config.json'),
+    repo: (repoUrl) => join(home, 'repos', shortHash(repoUrl)),
+    worktrees,
+    worktree: (executionId) => join(worktrees, String(executionId)),
+  };
+};

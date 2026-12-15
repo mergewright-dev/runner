@@ -33,6 +33,7 @@ const setup = (overrides: Partial<RunnerApi> = {}, execute?: LoopDeps['execute']
     result: vi.fn(async (_id, body) => {
       results.push(body);
     }),
+    removableWorktrees: vi.fn(async () => []),
     ...overrides,
   };
   const deps: LoopDeps = {

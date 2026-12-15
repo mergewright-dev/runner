@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { Config } from '../config/config.js';
 import type { JobEnvelope, ResultBody } from '../jobs/types.js';
 import type { UsageLimits } from '../tools/claude.js';
@@ -31,7 +32,13 @@ export type RunnerApi = {
   usage: (usage: UsageLimits) => Promise<void>;
   progress: (jobId: number, lines: string[]) => Promise<void>;
   result: (jobId: number, body: ResultBody) => Promise<void>;
+  /** Of the given executions, the ones whose worktree the backend says can be deleted. */
+  removableWorktrees: (executionIds: number[]) => Promise<number[]>;
 };
+
+const removableWorktreesSchema = z.object({
+  execution_ids: z.array(z.number().int().positive()),
+});
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -77,6 +84,15 @@ export const createApi = (config: Config, fetchImpl: typeof fetch = fetch): Runn
     },
     result: async (jobId, body) => {
       await post(`jobs/${jobId}/result`, body);
+    },
+    removableWorktrees: async (executionIds) => {
+      const response = await post('worktrees/removable', { execution_ids: executionIds });
+      const parsed = removableWorktreesSchema.safeParse(await response.json().catch(() => null));
+      if (!parsed.success) {
+        throw new Error('Backend answered worktrees/removable in an unexpected format');
+      }
+
+      return parsed.data.execution_ids;
     },
   };
 };
