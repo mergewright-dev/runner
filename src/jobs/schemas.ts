@@ -48,6 +48,13 @@ export const publishSchema = z.object({
   files: z.record(relativePath, z.string()).optional(),
 });
 
+export const syncSchema = z.object({
+  ...base,
+  base_branch: branchName,
+  mode: z.enum(['merge']).default('merge'),
+});
+
+export type SyncPayload = z.infer<typeof syncSchema>;
 export type PreparePayload = z.infer<typeof prepareSchema>;
 export type AgentPayload = z.infer<typeof agentSchema>;
 export type ChecksPayload = z.infer<typeof checksSchema>;

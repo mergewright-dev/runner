@@ -3,7 +3,8 @@ import { agent } from './agent.js';
 import { checks } from './checks.js';
 import { prepare } from './prepare.js';
 import { publish } from './publish.js';
-import { agentSchema, checksSchema, prepareSchema, publishSchema } from './schemas.js';
+import { agentSchema, checksSchema, prepareSchema, publishSchema, syncSchema } from './schemas.js';
+import { sync } from './sync.js';
 import { failure, type JobContext, type JobEnvelope, type JobOutcome } from './types.js';
 
 type Executor<S extends z.ZodType> = {
@@ -19,6 +20,7 @@ const executors: Record<string, Executor<z.ZodType>> = {
   agent: executor(agentSchema, agent),
   checks: executor(checksSchema, checks),
   publish: executor(publishSchema, publish),
+  sync: executor(syncSchema, sync),
 };
 
 /** Validates the payload, runs the executor of the job type and turns unexpected errors into `unknown`. */
