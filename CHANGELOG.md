@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.6.0
+
+### Minor Changes
+
+- e04ca28: Report the Claude usage (5 hour and 7 day windows) to the backend so it can hold new executions near the limit.
+
 ## 0.5.0
 
 ### Minor Changes

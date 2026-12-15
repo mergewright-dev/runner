@@ -1,6 +1,6 @@
 {
   "name": "@mergewright-dev/runner",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Open source runner for mergewright: runs the pipeline jobs the backend dispatches, on your own machine.",
   "license": "MIT",
   "type": "module",
