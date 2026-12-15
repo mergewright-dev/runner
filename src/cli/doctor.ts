@@ -1,6 +1,7 @@
 import { readConfig } from '../config/config.js';
 import type { Paths } from '../config/paths.js';
 import type { Exec } from '../tools/exec.js';
+import { nodeRequirement } from './version.js';
 
 type Check = { name: string; run: () => Promise<string> };
 
@@ -14,13 +15,25 @@ const command =
     return result.output.split('\n')[0] ?? '';
   };
 
+const minimumMajor = (range: string): number => Number(/(\d+)/.exec(range)?.[1] ?? 0);
+
+const nodeCheck = (current: string) => async (): Promise<string> => {
+  if (Number(current.split('.')[0]) < minimumMajor(nodeRequirement)) {
+    throw new Error(`found ${current}, update Node to ${nodeRequirement}`);
+  }
+
+  return current;
+};
+
 /** Prints one line per check and returns whether all passed. */
 export const doctor = async (
   paths: Paths,
   execImpl: Exec,
   print = console.log,
+  nodeVersion = process.versions.node,
 ): Promise<boolean> => {
   const checks: Check[] = [
+    { name: 'node', run: nodeCheck(nodeVersion) },
     { name: 'config', run: async () => (await readConfig(paths.config)).url },
     { name: 'git', run: command(execImpl, 'git', ['--version'], 'install git') },
     {
