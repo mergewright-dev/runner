@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.7.0
+
+### Minor Changes
+
+- ccbec04: The `start` command removes the worktrees of the executions the backend reports as finished before it starts the loop.
+
 ## 0.6.0
 
 ### Minor Changes
