@@ -7,7 +7,7 @@ describe('createApi', () => {
   it('sends the token and the version, and maps 204 to no job', async () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
 
-    expect(await createApi(config, fetchImpl).next('1.0.0')).toBeNull();
+    expect(await createApi(config, fetchImpl).next('1.0.0')).toEqual({ job: null, probe: false });
 
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
     expect(url.toString()).toBe('https://mergewright.test/api/runner/jobs/next');
@@ -19,7 +19,33 @@ describe('createApi', () => {
     const envelope = { id: 1, type: 'prepare', step: 'prepare', payload: {} };
     const api = createApi(config, async () => Response.json(envelope));
 
-    expect(await api.next('1.0.0')).toEqual(envelope);
+    expect(await api.next('1.0.0')).toEqual({ job: envelope, probe: false });
+  });
+
+  it('sends the usage with the job request and reads the probe header', async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(null, { status: 204, headers: { 'X-Usage-Probe': '1' } }),
+    );
+    const usage = { five_hour: { utilization: 0.4, resets_at: 1_800_000_000 } };
+
+    expect(await createApi(config, fetchImpl).next('1.0.0', usage)).toEqual({
+      job: null,
+      probe: true,
+    });
+
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ version: '1.0.0', usage });
+  });
+
+  it('answers a probe on the usage endpoint', async () => {
+    const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    const usage = { seven_day: { utilization: 0.1, resets_at: 1_800_000_000 } };
+
+    await createApi(config, fetchImpl).usage(usage);
+
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(url.toString()).toBe('https://mergewright.test/api/runner/usage');
+    expect(JSON.parse(String(init.body))).toEqual({ usage });
   });
 
   it.each([

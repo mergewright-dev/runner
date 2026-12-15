@@ -49,6 +49,47 @@ describe('ClaudeStream', () => {
   const lines = (blocks: object[], cwd = '/work/tree') =>
     new ClaudeStream(cwd).push(assistant('m1', {}, blocks));
 
+  it('reads the usage windows from the rate limit event and keeps the latest', () => {
+    const stream = new ClaudeStream();
+    const event = (fiveHour: number) =>
+      JSON.stringify({
+        type: 'rate_limit_event',
+        rate_limit_info: {
+          status: 'allowed',
+          unifiedWindows: {
+            five_hour: { utilization: fiveHour, resetsAt: 1_800_000_000, status: 'allowed' },
+            seven_day: { utilization: 0.39, resetsAt: 1_800_100_000, status: 'allowed' },
+            seven_day_overage_included: { utilization: 0.2, resetsAt: 1_800_100_000 },
+          },
+        },
+      });
+
+    expect(stream.usage).toBeNull();
+    expect(stream.push(event(0.02))).toEqual([]);
+    stream.push(event(0.31));
+
+    expect(stream.usage).toEqual({
+      five_hour: { utilization: 0.31, resets_at: 1_800_000_000 },
+      seven_day: { utilization: 0.39, resets_at: 1_800_100_000 },
+    });
+  });
+
+  it('ignores a rate limit event without readable windows', () => {
+    const stream = new ClaudeStream();
+
+    stream.push(
+      JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }),
+    );
+    stream.push(
+      JSON.stringify({
+        type: 'rate_limit_event',
+        rate_limit_info: { unifiedWindows: { five_hour: { utilization: 'high' } } },
+      }),
+    );
+
+    expect(stream.usage).toBeNull();
+  });
+
   it('shows the target of each tool', () => {
     expect(lines([tool('Read', { file_path: '/work/tree/a/b.ts' })])).toEqual([
       'agent: Read a/b.ts',

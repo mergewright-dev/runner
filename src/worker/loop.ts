@@ -6,6 +6,7 @@ import { mask, maskDeep } from '../mask/mask.js';
 import type { RunClaude } from '../tools/claude.js';
 import type { Exec } from '../tools/exec.js';
 import { type Sleep, withRetry } from './retry.js';
+import { describeUsage, type UsageTracker } from './usage.js';
 
 export const POLL_INTERVAL_MS = 5_000;
 export const PROGRESS_INTERVAL_MS = 30_000;
@@ -35,6 +36,8 @@ export type LoopDeps = {
   sleep: Sleep;
   print: (line: string) => void;
   execute?: typeof executeJob;
+  /** Reports the Claude usage to the backend; without it the runner reports none. */
+  usage?: Pick<UsageTracker, 'latest' | 'probe'>;
 };
 
 export const runLoop = async (deps: LoopDeps, stopper: Stopper): Promise<void> => {
@@ -49,14 +52,44 @@ export const runLoop = async (deps: LoopDeps, stopper: Stopper): Promise<void> =
 
   deps.print(`runner ${deps.version} waiting for jobs`);
   while (!stopper.stop.aborted) {
-    const job = await retry(() => deps.api.next(deps.version));
+    const { job, probe } = await retry(() => deps.api.next(deps.version, deps.usage?.latest()));
     if (job === null) {
+      if (probe && (await answerProbe(deps, stopper, retry))) {
+        continue;
+      }
       await deps.sleep(POLL_INTERVAL_MS, stopper.stop);
       continue;
     }
     await runJob(job, deps, stopper, retry);
   }
   deps.print('runner stopped');
+};
+
+/** The backend wants a fresh Claude usage reading before it starts another execution. */
+const answerProbe = async (
+  deps: LoopDeps,
+  stopper: Stopper,
+  retry: <T>(call: () => Promise<T>) => Promise<T>,
+): Promise<boolean> => {
+  if (!deps.usage) {
+    return false;
+  }
+  try {
+    const usage = await deps.usage.probe(stopper.kill);
+    if (usage === null) {
+      deps.print('claude usage check: Claude Code reported no usage');
+
+      return false;
+    }
+    await retry(() => deps.api.usage(usage));
+    deps.print(`claude usage ${describeUsage(usage)}`);
+
+    return true;
+  } catch (error) {
+    deps.print(`claude usage check failed: ${error instanceof Error ? error.message : error}`);
+
+    return false;
+  }
 };
 
 const runJob = async (
@@ -112,10 +145,12 @@ const runJob = async (
       const lines = pending.splice(0, MAX_LOG_LINES);
       await retry(() => deps.api.progress(job.id, lines));
     }
+    const usage = deps.usage?.latest();
     const body = maskDeep({
       ...outcome,
       duration_ms: Date.now() - startedAt,
       logs: pending.splice(0),
+      ...(usage ? { usage } : {}),
     });
     await retry(() => deps.api.result(job.id, body));
     deps.print(`job #${job.id} ${outcome.ok ? 'done' : `failed (${outcome.error_reason})`}`);

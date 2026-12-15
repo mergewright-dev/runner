@@ -1,5 +1,6 @@
 import type { Config } from '../config/config.js';
 import type { JobEnvelope, ResultBody } from '../jobs/types.js';
+import type { UsageLimits } from '../tools/claude.js';
 
 export class ApiError extends Error {
   constructor(
@@ -22,8 +23,12 @@ export class ConflictError extends ApiError {
   }
 }
 
+/** What `jobs/next` answered: a job, or nothing, and whether the backend wants a fresh usage reading. */
+export type NextResult = { job: JobEnvelope | null; probe: boolean };
+
 export type RunnerApi = {
-  next: (version: string) => Promise<JobEnvelope | null>;
+  next: (version: string, usage?: UsageLimits | null) => Promise<NextResult>;
+  usage: (usage: UsageLimits) => Promise<void>;
   progress: (jobId: number, lines: string[]) => Promise<void>;
   result: (jobId: number, body: ResultBody) => Promise<void>;
 };
@@ -57,10 +62,15 @@ export const createApi = (config: Config, fetchImpl: typeof fetch = fetch): Runn
   };
 
   return {
-    next: async (version) => {
-      const response = await post('jobs/next', { version });
+    next: async (version, usage) => {
+      const response = await post('jobs/next', { version, ...(usage ? { usage } : {}) });
 
-      return response.status === 204 ? null : ((await response.json()) as JobEnvelope);
+      return response.status === 204
+        ? { job: null, probe: response.headers.get('X-Usage-Probe') === '1' }
+        : { job: (await response.json()) as JobEnvelope, probe: false };
+    },
+    usage: async (usage) => {
+      await post('usage', { usage });
     },
     progress: async (jobId, lines) => {
       await post(`jobs/${jobId}/progress`, { lines });

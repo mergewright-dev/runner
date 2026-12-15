@@ -26,8 +26,9 @@ const setup = (overrides: Partial<RunnerApi> = {}, execute?: LoopDeps['execute']
       if (next === null) {
         stop.abort();
       }
-      return next;
+      return { job: next, probe: false };
     }),
+    usage: vi.fn(async () => {}),
     progress: vi.fn(async () => {}),
     result: vi.fn(async (_id, body) => {
       results.push(body);
@@ -59,7 +60,7 @@ describe('runLoop', () => {
 
     await runLoop(deps, stopper);
 
-    expect(api.next).toHaveBeenCalledWith('1.2.3');
+    expect(api.next).toHaveBeenCalledWith('1.2.3', undefined);
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({
       ok: true,
@@ -175,5 +176,91 @@ describe('withRetry', () => {
     );
 
     expect(value).toBe('ok');
+  });
+});
+
+describe('runLoop usage', () => {
+  const usage = { five_hour: { utilization: 0.42, resets_at: 1_800_000_000 } };
+
+  it('sends the latest usage with the job request and with the result', async () => {
+    const { deps, stopper, api, results } = setup();
+    deps.usage = { latest: () => usage, probe: vi.fn(async () => null) };
+
+    await runLoop(deps, stopper);
+
+    expect(api.next).toHaveBeenCalledWith('1.2.3', usage);
+    expect(results[0]?.usage).toEqual(usage);
+  });
+
+  it('answers a probe with a fresh reading and asks again without waiting', async () => {
+    const { deps, stopper, api, stop } = setup();
+    const sleep = vi.fn(async () => {});
+    const calls: string[] = [];
+    let polls = 0;
+    api.next = vi.fn(async () => {
+      polls++;
+      if (polls > 1) {
+        stop.abort();
+      }
+
+      return { job: null, probe: polls === 1 };
+    });
+    deps.sleep = sleep;
+    deps.print = (line) => calls.push(line);
+    deps.usage = { latest: () => null, probe: vi.fn(async () => usage) };
+
+    await runLoop(deps, stopper);
+
+    expect(api.usage).toHaveBeenCalledWith(usage);
+    expect(calls).toContain('claude usage 5h 42%');
+    expect(sleep).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps polling when the probe finds no usage or fails', async () => {
+    const { deps, stopper, api, stop } = setup();
+    const printed: string[] = [];
+    let polls = 0;
+    api.next = vi.fn(async () => {
+      polls++;
+      if (polls > 2) {
+        stop.abort();
+      }
+
+      return { job: null, probe: true };
+    });
+    let attempt = 0;
+    deps.print = (line) => printed.push(line);
+    deps.usage = {
+      latest: () => null,
+      probe: vi.fn(async () => {
+        if (attempt++ === 0) {
+          return null;
+        }
+        throw new Error('claude not found');
+      }),
+    };
+
+    await runLoop(deps, stopper);
+
+    expect(api.usage).not.toHaveBeenCalled();
+    expect(printed).toContain('claude usage check: Claude Code reported no usage');
+    expect(printed).toContain('claude usage check failed: claude not found');
+  });
+
+  it('ignores a probe when it has no way to read the usage', async () => {
+    const { deps, stopper, api, stop } = setup();
+    let polls = 0;
+    api.next = vi.fn(async () => {
+      polls++;
+      if (polls > 1) {
+        stop.abort();
+      }
+
+      return { job: null, probe: true };
+    });
+
+    await runLoop(deps, stopper);
+
+    expect(api.usage).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import type { Paths } from '../config/paths.js';
-import type { RunClaude } from '../tools/claude.js';
+import type { RunClaude, UsageLimits } from '../tools/claude.js';
 import type { Exec } from '../tools/exec.js';
 
 export const errorReasons = [
@@ -40,6 +40,7 @@ export type JobOutcome = {
 export type ResultBody = JobOutcome & {
   duration_ms: number;
   logs: string[];
+  usage?: UsageLimits;
 };
 
 export type JobContext = {

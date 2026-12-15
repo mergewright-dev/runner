@@ -15,9 +15,15 @@ export type ClaudeRequest = {
 /** The four token kinds Claude Code reports for a run. */
 export type Tokens = { in: number; cacheWrite: number; cacheRead: number; out: number };
 
+/** How much of one Claude usage window is spent (0 to 1) and when it resets, in Unix seconds. */
+export type UsageWindow = { utilization: number; resets_at: number };
+
+/** The usage windows of the Claude account, as Claude Code reports them in `rate_limit_event`. */
+export type UsageLimits = { five_hour?: UsageWindow; seven_day?: UsageWindow };
+
 export type ClaudeOutcome =
-  | { status: 'completed'; text: string; tokens: Tokens }
-  | { status: 'budget_exceeded' | 'failed'; message: string; tokens: Tokens };
+  | { status: 'completed'; text: string; tokens: Tokens; usage?: UsageLimits }
+  | { status: 'budget_exceeded' | 'failed'; message: string; tokens: Tokens; usage?: UsageLimits };
 
 export type RunClaude = (request: ClaudeRequest) => Promise<ClaudeOutcome>;
 
@@ -28,8 +34,13 @@ type Usage = {
   cache_read_input_tokens?: number;
 };
 
+type RateLimitWindow = { utilization?: number; resetsAt?: number };
+
 type StreamEvent = {
   type?: string;
+  rate_limit_info?: {
+    unifiedWindows?: Partial<Record<'five_hour' | 'seven_day', RateLimitWindow>>;
+  };
   subtype?: string;
   is_error?: boolean;
   result?: string;
@@ -118,6 +129,7 @@ export class ClaudeStream {
   error: string | null = null;
   private readonly usageByMessage = new Map<string, Tokens>();
   private finalUsage: Tokens | null = null;
+  private limits: UsageLimits | null = null;
 
   constructor(private readonly cwd?: string) {}
 
@@ -142,6 +154,12 @@ export class ClaudeStream {
         .filter((entry): entry is string => entry !== null);
     }
 
+    if (event.type === 'rate_limit_event') {
+      this.readLimits(event.rate_limit_info?.unifiedWindows);
+
+      return [];
+    }
+
     if (event.type === 'result') {
       if (event.usage) {
         this.finalUsage = count(event.usage);
@@ -154,6 +172,26 @@ export class ClaudeStream {
     }
 
     return [];
+  }
+
+  /** The latest usage windows Claude Code reported, if it reported any. */
+  get usage(): UsageLimits | null {
+    return this.limits;
+  }
+
+  private readLimits(
+    windows: Partial<Record<'five_hour' | 'seven_day', RateLimitWindow>> | undefined,
+  ): void {
+    const read: UsageLimits = {};
+    for (const name of ['five_hour', 'seven_day'] as const) {
+      const window = windows?.[name];
+      if (typeof window?.utilization === 'number' && typeof window.resetsAt === 'number') {
+        read[name] = { utilization: window.utilization, resets_at: window.resetsAt };
+      }
+    }
+    if (read.five_hour || read.seven_day) {
+      this.limits = read;
+    }
   }
 
   get tokens(): Tokens {
@@ -223,7 +261,7 @@ export const runClaude: RunClaude = async (request) => {
 
   const result = await subprocess;
   request.signal.removeEventListener('abort', stop);
-  const tokens = { tokens: stream.tokens };
+  const tokens = { tokens: stream.tokens, ...(stream.usage ? { usage: stream.usage } : {}) };
 
   if (budgetExceeded) {
     return {

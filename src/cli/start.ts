@@ -5,12 +5,14 @@ import { runClaude } from '../tools/claude.js';
 import { exec } from '../tools/exec.js';
 import { runLoop } from '../worker/loop.js';
 import { sleep } from '../worker/retry.js';
+import { createUsageTracker } from '../worker/usage.js';
 import { version } from './version.js';
 
 export const start = async (paths: Paths): Promise<void> => {
   const config = await readConfig(paths.config);
   const stop = new AbortController();
   const kill = new AbortController();
+  const usage = createUsageTracker(runClaude);
 
   process.on('SIGINT', () => {
     if (stop.signal.aborted) {
@@ -29,7 +31,8 @@ export const start = async (paths: Paths): Promise<void> => {
         version,
         paths: createPaths(paths.home, config.url),
         exec,
-        runClaude,
+        runClaude: usage.runClaude,
+        usage,
         sleep,
         print: (line) => console.log(`${new Date().toISOString()} ${line}`),
       },
