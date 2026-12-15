@@ -5,7 +5,7 @@ import type { JobEnvelope, JobOutcome } from '../jobs/types.js';
 import { mask, maskDeep } from '../mask/mask.js';
 import type { RunClaude } from '../tools/claude.js';
 import type { Exec } from '../tools/exec.js';
-import { type Sleep, withRetry } from './retry.js';
+import { describeFailure, type Sleep, withRetry } from './retry.js';
 import { describeUsage, type UsageTracker } from './usage.js';
 
 export const POLL_INTERVAL_MS = 5_000;
@@ -41,14 +41,24 @@ export type LoopDeps = {
 };
 
 export const runLoop = async (deps: LoopDeps, stopper: Stopper): Promise<void> => {
-  const retry = <T>(call: () => Promise<T>) =>
-    withRetry(call, {
+  let unreachable = false;
+  const retry = async <T>(call: () => Promise<T>): Promise<T> => {
+    const value = await withRetry(call, {
       sleep: deps.sleep,
-      onRetry: (error, waitMs) =>
+      onRetry: (error, waitMs) => {
+        unreachable = true;
         deps.print(
-          `backend unreachable (${error instanceof Error ? error.message : error}); retrying in ${waitMs / 1000}s`,
-        ),
+          `backend unreachable (${describeFailure(error)}); retrying in ${waitMs / 1000}s`,
+        );
+      },
     });
+    if (unreachable) {
+      unreachable = false;
+      deps.print('backend reachable again');
+    }
+
+    return value;
+  };
 
   deps.print(`runner ${deps.version} waiting for jobs`);
   while (!stopper.stop.aborted) {

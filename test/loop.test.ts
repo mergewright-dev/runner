@@ -10,10 +10,18 @@ import {
   MAX_LOG_LINES,
   runLoop,
 } from '../src/worker/loop.js';
-import { MAX_BACKOFF_MS, withRetry } from '../src/worker/retry.js';
+import { describeFailure, MAX_BACKOFF_MS, withRetry } from '../src/worker/retry.js';
 import { notCalledClaude } from './helpers.js';
 
 const job: JobEnvelope = { id: 5, type: 'checks', step: 'checks', payload: {} };
+
+/** What the `fetch` of Node throws when nothing answers on the backend port. */
+const connectionRefused = (): TypeError =>
+  new TypeError('fetch failed', {
+    cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), {
+      code: 'ECONNREFUSED',
+    }),
+  });
 
 const setup = (overrides: Partial<RunnerApi> = {}, execute?: LoopDeps['execute']) => {
   const stop = new AbortController();
@@ -115,6 +123,99 @@ describe('runLoop', () => {
     expect(api.progress).toHaveBeenCalledTimes(1);
     expect(vi.mocked(api.progress).mock.calls[0]?.[1]).toHaveLength(MAX_LOG_LINES);
     expect(results[0]?.logs).toEqual([`line ${MAX_LOG_LINES}`, `line ${MAX_LOG_LINES + 1}`]);
+  });
+
+  it('says why the backend is unreachable and when it is back', async () => {
+    const { deps, stopper, api, results, stop } = setup();
+    const printed: string[] = [];
+    const waits: number[] = [];
+    let calls = 0;
+    api.next = vi.fn(async () => {
+      calls++;
+      if (calls <= 2) {
+        throw connectionRefused();
+      }
+      if (calls === 3) {
+        return { job, probe: false };
+      }
+      stop.abort();
+
+      return { job: null, probe: false };
+    });
+    deps.print = (line) => printed.push(line);
+    deps.sleep = async (ms) => void waits.push(ms);
+
+    await runLoop(deps, stopper);
+
+    const outage = printed.filter((line) => line.startsWith('backend '));
+    expect(outage).toEqual([
+      'backend unreachable (ECONNREFUSED); retrying in 1s',
+      'backend unreachable (ECONNREFUSED); retrying in 2s',
+      'backend reachable again',
+    ]);
+    expect(printed.indexOf('backend reachable again')).toBeLessThan(
+      printed.indexOf('job #5 checks (checks) started'),
+    );
+    expect(printed.some((line) => line.includes('fetch failed'))).toBe(false);
+    expect(waits.slice(0, 2)).toEqual([1000, 2000]);
+    expect(results).toHaveLength(1);
+  });
+
+  it('does not say the backend is back when it never went away', async () => {
+    const { deps, stopper } = setup();
+    const printed: string[] = [];
+    deps.print = (line) => printed.push(line);
+
+    await runLoop(deps, stopper);
+
+    expect(printed).not.toContain('backend reachable again');
+  });
+
+  it('stops for good on 401 after the backend was unreachable', async () => {
+    const { deps, stopper, api } = setup();
+    const printed: string[] = [];
+    let calls = 0;
+    api.next = vi.fn(async () => {
+      if (calls++ === 0) {
+        throw connectionRefused();
+      }
+      throw new UnauthorizedError();
+    });
+    deps.print = (line) => printed.push(line);
+
+    await expect(runLoop(deps, stopper)).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(printed).toContain('backend unreachable (ECONNREFUSED); retrying in 1s');
+    expect(printed).not.toContain('backend reachable again');
+  });
+});
+
+describe('describeFailure', () => {
+  it('gives the code of the cause of a failed fetch', () => {
+    expect(describeFailure(connectionRefused())).toBe('ECONNREFUSED');
+  });
+
+  it('gives the message of a cause that has no code', () => {
+    const error = new TypeError('fetch failed', { cause: new Error('socket hang up') });
+
+    expect(describeFailure(error)).toBe('socket hang up');
+  });
+
+  it('names the request timeout', () => {
+    const error = Object.assign(new Error('The operation was aborted due to timeout'), {
+      name: 'TimeoutError',
+    });
+
+    expect(describeFailure(error)).toBe('request timed out');
+  });
+
+  it('gives the message of a 5xx', () => {
+    const error = new ApiError(503, 'Backend answered 503 on jobs/next');
+
+    expect(describeFailure(error)).toBe('Backend answered 503 on jobs/next');
+  });
+
+  it('gives the text of what is not an error', () => {
+    expect(describeFailure('boom')).toBe('boom');
   });
 });
 

@@ -22,6 +22,33 @@ export const sleep: Sleep = (ms, signal) =>
 export const MAX_BACKOFF_MS = 60_000;
 
 /**
+ * The short reason a backend call failed, for one log line.
+ * The `fetch` of Node only says "fetch failed": what went wrong is in the cause of the error.
+ */
+export const describeFailure = (error: unknown): string => {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+  const { cause } = error;
+  if (
+    typeof cause === 'object' &&
+    cause !== null &&
+    'code' in cause &&
+    typeof cause.code === 'string'
+  ) {
+    return cause.code;
+  }
+  if (cause instanceof Error) {
+    return cause.message;
+  }
+  if (error.name === 'TimeoutError') {
+    return 'request timed out';
+  }
+
+  return error.message;
+};
+
+/**
  * Retries a backend call on network errors and 5xx, waiting 1 s, 2 s, 4 s... up to 1 min between tries.
  * Any 4xx is final and goes up at once: the same request would get the same answer.
  */
