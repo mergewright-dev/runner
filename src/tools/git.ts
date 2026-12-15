@@ -9,14 +9,19 @@ export const gitSucceeds = async (
   ...args: string[]
 ): Promise<boolean> => (await execImpl('git', args, { cwd })).exitCode === 0;
 
-/** Lists the paths that differ from `base`, untracked files included. */
+const names = (text: string): string[] => (text === '' ? [] : text.split('\n'));
+
+/**
+ * Lists the paths that differ from `base`, untracked files included. It never touches the index:
+ * during an open merge, `git add` would mark the files in conflict as resolved.
+ */
 export const changedFiles = async (
   execImpl: Exec,
   cwd: string,
   base: string,
 ): Promise<string[]> => {
-  await git(execImpl, cwd, 'add', '--intent-to-add', '--all');
-  const names = await git(execImpl, cwd, 'diff', '--name-only', base);
+  const tracked = names(await git(execImpl, cwd, 'diff', '--name-only', base));
+  const untracked = names(await git(execImpl, cwd, 'ls-files', '--others', '--exclude-standard'));
 
-  return names === '' ? [] : names.split('\n');
+  return [...new Set([...tracked, ...untracked])].sort();
 };

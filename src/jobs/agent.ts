@@ -1,4 +1,4 @@
-import { changedFiles, git } from '../tools/git.js';
+import { changedFiles, git, gitSucceeds } from '../tools/git.js';
 import type { AgentPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
 import { requireWorktree } from './worktree.js';
@@ -71,6 +71,20 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     ctx.log('the agent did not end with a JSON object');
 
     return { ...failure('invalid_output', { text: claude.text }), ...tokens };
+  }
+
+  // The diff only shows a new file once the index knows it. With a merge open the index stays as it
+  // is: `git add` would mark the files in conflict as resolved.
+  const merging = await gitSucceeds(
+    ctx.exec,
+    worktree,
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    'MERGE_HEAD',
+  );
+  if (!merging) {
+    await git(ctx.exec, worktree, 'add', '--intent-to-add', '--all');
   }
 
   return {
