@@ -1,5 +1,15 @@
 # @mergewright-dev/runner
 
+## 0.8.0
+
+### Minor Changes
+
+- aa157ac: Return the tools each agent call used and their errors in the agent job result
+
+### Patch Changes
+
+- d2f6dc2: Poll for the next job faster right after delivering a result; the idle polling interval is unchanged
+
 ## 0.7.1
 
 ### Patch Changes
