@@ -5,6 +5,8 @@ import { join } from 'node:path';
 export type Paths = {
   home: string;
   config: string;
+  /** Holds the PID of the `start` that is running in this folder. */
+  lock: string;
   repo: (repoUrl: string) => string;
   /** The folder that holds the worktrees of the executions of this backend, one per execution id. */
   worktrees: string;
@@ -23,6 +25,7 @@ export const createPaths = (
   return {
     home,
     config: join(home, 'config.json'),
+    lock: join(home, 'runner.lock'),
     repo: (repoUrl) => join(home, 'repos', shortHash(repoUrl)),
     worktrees,
     worktree: (executionId) => join(worktrees, String(executionId)),

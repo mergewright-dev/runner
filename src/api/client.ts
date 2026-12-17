@@ -42,7 +42,12 @@ const removableWorktreesSchema = z.object({
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
-export const createApi = (config: Config, fetchImpl: typeof fetch = fetch): RunnerApi => {
+/** `instance` identifies this runner process to the backend; it goes in every call. */
+export const createApi = (
+  config: Config,
+  fetchImpl: typeof fetch = fetch,
+  instance?: string,
+): RunnerApi => {
   const post = async (path: string, body: unknown): Promise<Response> => {
     const response = await fetchImpl(new URL(`/api/runner/${path}`, config.url), {
       method: 'POST',
@@ -50,6 +55,7 @@ export const createApi = (config: Config, fetchImpl: typeof fetch = fetch): Runn
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.token}`,
+        ...(instance ? { 'X-Runner-Instance': instance } : {}),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

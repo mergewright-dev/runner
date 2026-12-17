@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { createApi, UnauthorizedError } from '../api/client.js';
 import { readConfig } from '../config/config.js';
 import { createPaths, type Paths } from '../config/paths.js';
 import { runClaude } from '../tools/claude.js';
 import { exec } from '../tools/exec.js';
 import { cleanWorktrees } from '../worker/cleanup.js';
+import { acquireLock } from '../worker/lock.js';
 import { runLoop } from '../worker/loop.js';
 import { sleep } from '../worker/retry.js';
 import { createUsageTracker } from '../worker/usage.js';
@@ -11,6 +13,7 @@ import { version } from './version.js';
 
 export const start = async (paths: Paths): Promise<void> => {
   const config = await readConfig(paths.config);
+  const releaseLock = await acquireLock(paths.lock);
   const stop = new AbortController();
   const kill = new AbortController();
   const usage = createUsageTracker(runClaude);
@@ -25,7 +28,7 @@ export const start = async (paths: Paths): Promise<void> => {
     stop.abort();
   });
 
-  const api = createApi(config);
+  const api = createApi(config, fetch, randomUUID());
   const backendPaths = createPaths(paths.home, config.url);
   const print = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
 
@@ -51,5 +54,7 @@ export const start = async (paths: Paths): Promise<void> => {
       return;
     }
     throw error;
+  } finally {
+    await releaseLock();
   }
 };

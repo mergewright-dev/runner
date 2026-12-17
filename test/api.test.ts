@@ -15,6 +15,34 @@ describe('createApi', () => {
     expect(init.body).toBe('{"version":"1.0.0"}');
   });
 
+  it('sends the runner instance in every call', async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+    const api = createApi(config, fetchImpl, 'instance-a');
+
+    await api.next('1.0.0');
+    await api.progress(7, ['working']);
+    await api.result(7, { ok: true, duration_ms: 1, logs: [] });
+
+    const sent = fetchImpl.mock.calls.map((call) => {
+      const [url, init] = call as unknown as [URL, RequestInit];
+      return [url.pathname, (init.headers as Record<string, string>)['X-Runner-Instance']];
+    });
+    expect(sent).toEqual([
+      ['/api/runner/jobs/next', 'instance-a'],
+      ['/api/runner/jobs/7/progress', 'instance-a'],
+      ['/api/runner/jobs/7/result', 'instance-a'],
+    ]);
+  });
+
+  it('does not send the instance header without an instance', async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 }));
+
+    await createApi(config, fetchImpl).next('1.0.0');
+
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(init.headers).not.toHaveProperty('X-Runner-Instance');
+  });
+
   it('returns the job envelope', async () => {
     const envelope = { id: 1, type: 'prepare', step: 'prepare', payload: {} };
     const api = createApi(config, async () => Response.json(envelope));
