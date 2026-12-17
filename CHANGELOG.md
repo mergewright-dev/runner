@@ -1,5 +1,12 @@
 # @mergewright-dev/runner
 
+## 0.7.1
+
+### Patch Changes
+
+- 7af3a0b: Show the short network cause when the backend is unreachable and log when the connection is back
+- c150c28: Keep running through a backend deploy by retrying a 404 for up to 5 minutes, clean the merge and the loose files an interrupted job left before `prepare` and `sync`, and wait for the processes of a job the backend took back before asking for the next one
+
 ## 0.7.0
 
 ### Minor Changes
