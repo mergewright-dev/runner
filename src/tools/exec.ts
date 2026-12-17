@@ -1,6 +1,12 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { execa } from 'execa';
 
 export const OUTPUT_TAIL_CHARS = 20_000;
+
+/** How long a stopped process group gets to leave before it is killed, and again after the kill. */
+export const GROUP_EXIT_GRACE_MS = 5_000;
+
+const GROUP_POLL_MS = 100;
 
 export type ExecOptions = {
   cwd?: string;
@@ -37,6 +43,44 @@ export const killGroup = (pid: number | undefined): void => {
   }
 };
 
+const groupAlive = (pid: number): boolean => {
+  try {
+    process.kill(-pid, 0);
+
+    return true;
+  } catch {
+    // The group is gone, or the platform has no process groups: nothing left to wait for.
+    return false;
+  }
+};
+
+const groupGoneWithin = async (pid: number, ms: number): Promise<boolean> => {
+  for (let waited = 0; groupAlive(pid); waited += GROUP_POLL_MS) {
+    if (waited >= ms) {
+      return false;
+    }
+    await delay(GROUP_POLL_MS);
+  }
+
+  return true;
+};
+
+/**
+ * Waits until every process of a stopped group has ended, so nothing of it writes after the caller
+ * moves on. What ignores the stop is killed after `GROUP_EXIT_GRACE_MS`; it never waits forever.
+ */
+export const waitGroupExit = async (pid: number | undefined): Promise<void> => {
+  if (pid === undefined || (await groupGoneWithin(pid, GROUP_EXIT_GRACE_MS))) {
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // The group ended between the last look and the kill.
+  }
+  await groupGoneWithin(pid, GROUP_EXIT_GRACE_MS);
+};
+
 /**
  * Runs a command without throwing on a non-zero exit; stdout and stderr come back interleaved and cut to the tail.
  * The command gets its own process group, so a Ctrl+C on the terminal reaches only the runner.
@@ -66,6 +110,9 @@ export const exec: Exec = async (command, args, options = {}) => {
 
   const result = await subprocess;
   options.signal?.removeEventListener('abort', stop);
+  if (options.signal?.aborted) {
+    await waitGroupExit(subprocess.pid);
+  }
   const output = result.all ?? '';
 
   return {

@@ -7,7 +7,14 @@ import { parseAgentJson } from '../src/jobs/agent.js';
 import { executeJob } from '../src/jobs/execute.js';
 import type { RunClaude } from '../src/tools/claude.js';
 import { exec, OUTPUT_TAIL_CHARS } from '../src/tools/exec.js';
-import { configureIdentity, createContext, createOrigin, gitIn, withFakeGh } from './helpers.js';
+import {
+  configureIdentity,
+  createContext,
+  createOrigin,
+  gitIn,
+  tempDir,
+  withFakeGh,
+} from './helpers.js';
 
 const job = (type: string, payload: object, id = 1) => ({ id, type, step: type, payload });
 
@@ -46,6 +53,22 @@ describe('exec', () => {
     const result = await exec('sleep 30 & wait', [], { shell: true, signal: controller.signal });
 
     expect(result.exitCode).not.toBe(0);
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+  });
+
+  it('comes back only after what the stopped command spawned has ended', async () => {
+    const cwd = await tempDir();
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 100);
+    const startedAt = Date.now();
+
+    await exec("(trap '' TERM; sleep 1; echo late > late.txt) & wait", [], {
+      shell: true,
+      cwd,
+      signal: controller.signal,
+    });
+
+    expect(existsSync(join(cwd, 'late.txt'))).toBe(true);
     expect(Date.now() - startedAt).toBeLessThan(5_000);
   });
 });
@@ -159,6 +182,67 @@ describe('prepare with a stale worktree', () => {
     expect(await gitIn(ctx.paths.worktree(9), 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(
       'mergewright/task-1',
     );
+  });
+
+  it('aborts the merge and drops the loose files an interrupted job left', async () => {
+    const { ctx, origin, worktree } = await prepared();
+    await writeFile(join(worktree, 'README.md'), '# branch\n');
+    await gitIn(worktree, 'commit', '-am', 'branch changes README.md');
+    const head = await gitIn(worktree, 'rev-parse', 'HEAD');
+    const clone = join(await tempDir('mergewright-main-'), 'clone');
+    await gitIn(await tempDir(), 'clone', origin, clone);
+    await configureIdentity(clone);
+    await writeFile(join(clone, 'README.md'), '# main\n');
+    await gitIn(clone, 'commit', '-am', 'main changes README.md');
+    await gitIn(clone, 'push', 'origin', 'main');
+    await gitIn(worktree, 'fetch', 'origin');
+    const merge = await exec('git', ['merge', '--no-edit', 'origin/main'], { cwd: worktree });
+    await writeFile(join(worktree, 'loose.txt'), 'x');
+    const mergeHead = () =>
+      exec('git', ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], { cwd: worktree });
+
+    expect(merge.exitCode).not.toBe(0);
+    expect((await mergeHead()).exitCode).toBe(0);
+
+    const outcome = await executeJob(
+      job('prepare', {
+        execution_id: 7,
+        repo_url: origin,
+        base_branch: 'main',
+        branch: 'mergewright/task-1',
+      }),
+      ctx,
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.output).toMatchObject({ head_sha: head });
+    expect((await mergeHead()).exitCode).not.toBe(0);
+    expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(worktree, 'loose.txt'))).toBe(false);
+    expect(ctx.lines).toContain('merge left open by an interrupted job; aborting it');
+    expect(ctx.lines).toContain('cleaning what an interrupted job left in the worktree');
+  });
+
+  it('cleans nothing in a worktree that has only commits', async () => {
+    const { ctx, origin, worktree } = await prepared();
+    await writeFile(join(worktree, 'a.txt'), 'a');
+    await gitIn(worktree, 'add', '.');
+    await gitIn(worktree, 'commit', '-m', 'work');
+    const head = await gitIn(worktree, 'rev-parse', 'HEAD');
+
+    const outcome = await executeJob(
+      job('prepare', {
+        execution_id: 7,
+        repo_url: origin,
+        base_branch: 'main',
+        branch: 'mergewright/task-1',
+      }),
+      ctx,
+    );
+
+    expect(outcome.output).toMatchObject({ head_sha: head });
+    expect(ctx.lines.some((line) => line.includes('interrupted job'))).toBe(false);
+    expect(ctx.lines).not.toContain('not a worktree of this runner; leaving it as it is');
   });
 
   it('keeps the worktrees of different backends apart', () => {

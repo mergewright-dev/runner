@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { git, gitSucceeds } from '../tools/git.js';
 import type { PreparePayload } from './schemas.js';
 import type { JobContext, JobOutcome } from './types.js';
+import { cleanInterrupted } from './worktree.js';
 
 export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise<JobOutcome> => {
   const repo = ctx.paths.repo(payload.repo_url);
@@ -24,6 +25,10 @@ export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise
   ) {
     ctx.log(`worktree is on another branch; recreating it on ${payload.branch}`);
     await rm(worktree, { recursive: true, force: true });
+  }
+
+  if (existsSync(worktree)) {
+    await cleanInterrupted(payload.execution_id, ctx);
   }
 
   if (!existsSync(worktree)) {

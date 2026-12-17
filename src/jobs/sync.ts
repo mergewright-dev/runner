@@ -5,7 +5,7 @@ import { changedFiles, git, gitSucceeds } from '../tools/git.js';
 import { concludeMerge } from './conclude.js';
 import type { SyncPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
-import { requireWorktree } from './worktree.js';
+import { cleanInterrupted, requireWorktree } from './worktree.js';
 
 /** How many of the commits that came from the base branch go back to the backend. */
 const MAX_COMMITS = 50;
@@ -60,6 +60,7 @@ const hunksOf = async (
 /**
  * Merges the base branch into the branch of the worktree. It never decides anything and never pushes:
  * a merge that conflicts is aborted, leaving the worktree clean, and the files in conflict go back.
+ * A merge or loose files left by an interrupted job are dropped first; `conclude` keeps them.
  */
 export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOutcome> => {
   const worktree = requireWorktree(payload.execution_id, ctx);
@@ -70,6 +71,8 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
   }
 
   try {
+    await cleanInterrupted(payload.execution_id, ctx);
+
     if ((await git(ctx.exec, worktree, 'status', '--porcelain')) !== '') {
       ctx.log('the worktree has uncommitted changes; refusing to merge');
 

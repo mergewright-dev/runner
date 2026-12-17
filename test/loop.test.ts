@@ -8,9 +8,15 @@ import {
   logLines,
   MAX_LOG_LINE_CHARS,
   MAX_LOG_LINES,
+  PROGRESS_INTERVAL_MS,
   runLoop,
 } from '../src/worker/loop.js';
-import { describeFailure, MAX_BACKOFF_MS, withRetry } from '../src/worker/retry.js';
+import {
+  describeFailure,
+  MAX_BACKOFF_MS,
+  NOT_FOUND_RETRY_MS,
+  withRetry,
+} from '../src/worker/retry.js';
 import { notCalledClaude } from './helpers.js';
 
 const job: JobEnvelope = { id: 5, type: 'checks', step: 'checks', payload: {} };
@@ -187,6 +193,112 @@ describe('runLoop', () => {
     expect(printed).toContain('backend unreachable (ECONNREFUSED); retrying in 1s');
     expect(printed).not.toContain('backend reachable again');
   });
+
+  it('asks for a job again when jobs/next answers 404 during a deploy', async () => {
+    const { deps, stopper, api, results, stop } = setup();
+    const printed: string[] = [];
+    let calls = 0;
+    api.next = vi.fn(async () => {
+      calls++;
+      if (calls === 1) {
+        throw new ApiError(404, 'Backend answered 404 on jobs/next');
+      }
+      if (calls === 2) {
+        return { job, probe: false };
+      }
+      stop.abort();
+
+      return { job: null, probe: false };
+    });
+    deps.print = (line) => printed.push(line);
+
+    await runLoop(deps, stopper);
+
+    expect(printed.filter((line) => line.startsWith('backend '))).toEqual([
+      'backend unreachable (Backend answered 404 on jobs/next); retrying in 1s',
+      'backend reachable again',
+    ]);
+    expect(results).toHaveLength(1);
+  });
+
+  it('sends the same result again when the first try answers 404', async () => {
+    const sent: ResultBody[] = [];
+    const { deps, stopper, api } = setup({
+      result: vi.fn(async (_id, body) => {
+        sent.push(body);
+        if (sent.length === 1) {
+          throw new ApiError(404, 'Backend answered 404 on jobs/5/result');
+        }
+      }),
+    });
+    const printed: string[] = [];
+    deps.print = (line) => printed.push(line);
+
+    await runLoop(deps, stopper);
+
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    expect(sent[0]).toMatchObject({ ok: true, logs: ['using token ***'] });
+    expect(printed).toContain('backend reachable again');
+    expect(printed).toContain('job #5 done');
+    expect(api.next).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for a job the backend took back to end before asking for another', async () => {
+    vi.useFakeTimers();
+    try {
+      let ended = false;
+      let endedAtSecondNext: boolean | null = null;
+      const { deps, stopper, api, results, stop } = setup(
+        {
+          progress: vi.fn(async () => {
+            throw new ConflictError();
+          }),
+        },
+        async (_job, ctx) => {
+          await new Promise<void>((resolve) => {
+            ctx.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          ended = true;
+
+          return { ok: false, error_reason: 'unknown' };
+        },
+      );
+      const printed: string[] = [];
+      let calls = 0;
+      api.next = vi.fn(async () => {
+        calls++;
+        if (calls === 1) {
+          return { job, probe: false };
+        }
+        endedAtSecondNext = ended;
+        stop.abort();
+
+        return { job: null, probe: false };
+      });
+      deps.print = (line) => printed.push(line);
+
+      const running = runLoop(deps, stopper);
+      await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS);
+
+      expect(printed).toContain('job #5 was taken back by the backend; stopping it');
+      expect(ended).toBe(false);
+      expect(api.next).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await running;
+
+      expect(endedAtSecondNext).toBe(true);
+      expect(results).toEqual([]);
+      expect(api.result).not.toHaveBeenCalled();
+      expect(printed.indexOf('job #5 stopped')).toBeGreaterThan(
+        printed.indexOf('job #5 was taken back by the backend; stopping it'),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('describeFailure', () => {
@@ -278,6 +390,77 @@ describe('withRetry', () => {
     );
 
     expect(value).toBe('ok');
+  });
+
+  it('retries a 404 and returns what the next try answers', async () => {
+    const waits: number[] = [];
+    let calls = 0;
+
+    const value = await withRetry(
+      async () => {
+        if (calls++ === 0) {
+          throw new ApiError(404, 'Backend answered 404 on jobs/next');
+        }
+        return 'ok';
+      },
+      { sleep: async (ms) => void waits.push(ms), onRetry: () => {} },
+    );
+
+    expect(value).toBe('ok');
+    expect(waits).toEqual([1000]);
+  });
+
+  it.each([502, 503, 504])('retries a %i of a backend being deployed', async (status) => {
+    const waits: number[] = [];
+    let calls = 0;
+
+    const value = await withRetry(
+      async () => {
+        if (calls++ === 0) {
+          throw new ApiError(status, `Backend answered ${status} on jobs/next`);
+        }
+        return 'ok';
+      },
+      { sleep: async (ms) => void waits.push(ms), onRetry: () => {} },
+    );
+
+    expect(value).toBe('ok');
+    expect(waits).toEqual([1000]);
+  });
+
+  it('gives up on a 404 once the waits add up to the limit', async () => {
+    const error = new ApiError(404, 'Backend answered 404 on jobs/next');
+    const waits: number[] = [];
+
+    await expect(
+      withRetry(async () => Promise.reject(error), {
+        sleep: async (ms) => void waits.push(ms),
+        onRetry: () => {},
+      }),
+    ).rejects.toBe(error);
+
+    const total = waits.reduce((sum, ms) => sum + ms, 0);
+    expect(waits.slice(0, 7)).toEqual([1000, 2000, 4000, 8000, 16000, 32000, MAX_BACKOFF_MS]);
+    expect(total).toBeGreaterThanOrEqual(NOT_FOUND_RETRY_MS);
+    expect(total - (waits[waits.length - 1] ?? 0)).toBeLessThan(NOT_FOUND_RETRY_MS);
+  });
+
+  it('keeps retrying a 5xx past the limit of the 404', async () => {
+    const waits: number[] = [];
+    let calls = 0;
+
+    const value = await withRetry(
+      async () => {
+        if (calls++ < 20) {
+          throw new ApiError(502, 'Backend answered 502 on jobs/next');
+        }
+        return 'ok';
+      },
+      { sleep: async (ms) => void waits.push(ms), onRetry: () => {} },
+    );
+
+    expect(value).toBe('ok');
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThan(NOT_FOUND_RETRY_MS);
   });
 });
 

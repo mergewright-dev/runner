@@ -146,7 +146,13 @@ const runJob = async (
     clearInterval(heartbeat);
   }
 
-  if (lost.signal.aborted || stopper.kill.aborted) {
+  if (lost.signal.aborted) {
+    // The executor only comes back once the job's processes have ended: the worktree is free.
+    deps.print(`job #${job.id} stopped`);
+
+    return;
+  }
+  if (stopper.kill.aborted) {
     return;
   }
 

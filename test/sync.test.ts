@@ -139,6 +139,23 @@ describe('sync', () => {
       expect(await mergeHead(ctx, worktree)).toBe(true);
     });
 
+    it('aborts the merge an interrupted job left open and merges again', async () => {
+      const { ctx, worktree } = await conflicting();
+      const first = await runMode(ctx, 'keep_conflicts');
+      await writeFile(join(worktree, 'README.md'), '# half resolved\n');
+
+      const second = await runMode(ctx, 'keep_conflicts');
+
+      expect(second.output).toMatchObject({
+        status: 'conflict',
+        merge_in_progress: true,
+        files: first.output?.files,
+        conflicts: [{ path: 'README.md', hunks: [expect.stringContaining('<<<<<<< HEAD')] }],
+      });
+      expect(await mergeHead(ctx, worktree)).toBe(true);
+      expect(ctx.lines).toContain('merge left open by an interrupted job; aborting it');
+    });
+
     it('concludes a resolved merge with two parents and only what the branch changed', async () => {
       const { ctx, worktree } = await conflicting();
       await runMode(ctx, 'keep_conflicts');
@@ -406,10 +423,14 @@ describe('sync', () => {
     });
   });
 
-  it('refuses to merge over uncommitted changes', async () => {
+  it('drops the loose files an interrupted job left before merging', async () => {
     const { ctx, worktree } = await setup();
     await writeFile(join(worktree, 'loose.txt'), 'x');
 
-    expect(await runSync(ctx)).toMatchObject({ ok: false, error_reason: 'unknown' });
+    const outcome = await runSync(ctx);
+
+    expect(outcome).toMatchObject({ ok: true, output: { status: 'up_to_date' } });
+    expect(existsSync(join(worktree, 'loose.txt'))).toBe(false);
+    expect(ctx.lines).toContain('cleaning what an interrupted job left in the worktree');
   });
 });

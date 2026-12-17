@@ -1,6 +1,6 @@
 import { basename, isAbsolute, relative } from 'node:path';
 import { execa } from 'execa';
-import { killGroup, tail } from './exec.js';
+import { killGroup, tail, waitGroupExit } from './exec.js';
 
 export type ClaudeRequest = {
   cwd: string;
@@ -261,6 +261,9 @@ export const runClaude: RunClaude = async (request) => {
 
   const result = await subprocess;
   request.signal.removeEventListener('abort', stop);
+  if (request.signal.aborted) {
+    await waitGroupExit(subprocess.pid);
+  }
   const tokens = { tokens: stream.tokens, ...(stream.usage ? { usage: stream.usage } : {}) };
 
   if (budgetExceeded) {
