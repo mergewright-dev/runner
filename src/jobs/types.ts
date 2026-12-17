@@ -1,5 +1,5 @@
 import type { Paths } from '../config/paths.js';
-import type { RunClaude, UsageLimits } from '../tools/claude.js';
+import type { RunClaude, ToolUsage, UsageLimits } from '../tools/claude.js';
 import type { Exec } from '../tools/exec.js';
 
 export const errorReasons = [
@@ -35,6 +35,7 @@ export type JobOutcome = {
   tokens_cache_write?: number;
   tokens_cache_read?: number;
   tokens_out?: number;
+  tools?: ToolUsage[];
 };
 
 export type ResultBody = JobOutcome & {

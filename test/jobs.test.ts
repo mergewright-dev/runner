@@ -385,6 +385,55 @@ describe('agent', () => {
     ).toMatchObject({ ok: false, error_reason: 'invalid_output', tokens_in: 120 });
   });
 
+  const tools = [
+    { name: 'Read', calls: 3, errors: 0, error_messages: [] },
+    { name: 'Edit', calls: 2, errors: 1, error_messages: ['String to replace not found'] },
+  ];
+  const withTools =
+    (run: RunClaude): RunClaude =>
+    async (request) => ({ ...(await run(request)), tools });
+  const agentJob = () =>
+    job('agent', { execution_id: 7, prompt: 'x', tools: ['Edit'], max_tokens: 1000 });
+
+  it('returns the tools the agent used and their errors', async () => {
+    const { ctx } = await prepared({ runClaude: withTools(editingClaude('{"approved": true}')) });
+
+    expect(await executeJob(agentJob(), ctx)).toMatchObject({ ok: true, tools });
+  });
+
+  it('returns the tools also when the agent does not end with JSON', async () => {
+    const { ctx } = await prepared({ runClaude: withTools(editingClaude('All done!')) });
+
+    expect(await executeJob(agentJob(), ctx)).toMatchObject({
+      ok: false,
+      error_reason: 'invalid_output',
+      tools,
+    });
+  });
+
+  it('returns the tools also when Claude Code fails', async () => {
+    const { ctx } = await prepared({
+      runClaude: async () => ({
+        status: 'failed',
+        message: 'crashed',
+        tokens: { in: 1, cacheWrite: 0, cacheRead: 0, out: 0 },
+        tools,
+      }),
+    });
+
+    expect(await executeJob(agentJob(), ctx)).toMatchObject({
+      ok: false,
+      error_reason: 'unknown',
+      tools,
+    });
+  });
+
+  it('leaves the tools out when the agent used none', async () => {
+    const { ctx } = await prepared({ runClaude: editingClaude('{}') });
+
+    expect(await executeJob(agentJob(), ctx)).not.toHaveProperty('tools');
+  });
+
   it('fails as budget_exceeded when Claude Code is stopped by the ceiling', async () => {
     const { ctx } = await prepared({
       runClaude: async () => ({

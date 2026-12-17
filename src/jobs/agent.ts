@@ -55,6 +55,7 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     tokens_cache_write: claude.tokens.cacheWrite,
     tokens_cache_read: claude.tokens.cacheRead,
     tokens_out: claude.tokens.out,
+    ...(claude.tools?.length ? { tools: claude.tools } : {}),
   };
 
   if (claude.status !== 'completed') {

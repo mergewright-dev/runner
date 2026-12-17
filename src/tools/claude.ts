@@ -1,5 +1,6 @@
 import { basename, isAbsolute, relative } from 'node:path';
 import { execa } from 'execa';
+import { mask } from '../mask/mask.js';
 import { killGroup, tail, waitGroupExit } from './exec.js';
 
 export type ClaudeRequest = {
@@ -21,9 +22,18 @@ export type UsageWindow = { utilization: number; resets_at: number };
 /** The usage windows of the Claude account, as Claude Code reports them in `rate_limit_event`. */
 export type UsageLimits = { five_hour?: UsageWindow; seven_day?: UsageWindow };
 
+/** One tool the agent used in a run: how often it was called, how often it failed and why. */
+export type ToolUsage = { name: string; calls: number; errors: number; error_messages: string[] };
+
 export type ClaudeOutcome =
-  | { status: 'completed'; text: string; tokens: Tokens; usage?: UsageLimits }
-  | { status: 'budget_exceeded' | 'failed'; message: string; tokens: Tokens; usage?: UsageLimits };
+  | { status: 'completed'; text: string; tokens: Tokens; usage?: UsageLimits; tools?: ToolUsage[] }
+  | {
+      status: 'budget_exceeded' | 'failed';
+      message: string;
+      tokens: Tokens;
+      usage?: UsageLimits;
+      tools?: ToolUsage[];
+    };
 
 export type RunClaude = (request: ClaudeRequest) => Promise<ClaudeOutcome>;
 
@@ -54,12 +64,19 @@ type StreamEvent = {
 
 type ToolBlock = {
   type: string;
+  id?: string;
   text?: string;
   name?: string;
   input?: Record<string, unknown>;
+  tool_use_id?: string;
+  is_error?: boolean;
+  content?: unknown;
 };
 
 const MAX_TARGET = 120;
+const MAX_ERROR_MESSAGE = 300;
+const MAX_ERROR_MESSAGES = 5;
+const MAX_TOOLS = 50;
 
 const clip = (text: string, max = MAX_TARGET): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
@@ -110,6 +127,26 @@ const describeTool = (block: ToolBlock, root?: string): string | null => {
   return target ? `${base} ${target}` : base;
 };
 
+const isBlock = (value: unknown): value is ToolBlock =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** The text of a tool result: the string itself or its text blocks; empty for anything else. */
+const resultText = (content: unknown): string => {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return '';
+  }
+
+  return content
+    .map((block: unknown) =>
+      isBlock(block) && block.type === 'text' && typeof block.text === 'string' ? block.text : '',
+    )
+    .filter((part) => part.length > 0)
+    .join('\n');
+};
+
 const count = (usage: Usage): Tokens => ({
   in: usage.input_tokens ?? 0,
   cacheWrite: usage.cache_creation_input_tokens ?? 0,
@@ -130,6 +167,8 @@ export class ClaudeStream {
   private readonly usageByMessage = new Map<string, Tokens>();
   private finalUsage: Tokens | null = null;
   private limits: UsageLimits | null = null;
+  private readonly toolByUseId = new Map<string, string>();
+  private readonly usageByTool = new Map<string, ToolUsage>();
 
   constructor(private readonly cwd?: string) {}
 
@@ -147,11 +186,25 @@ export class ClaudeStream {
       if (usage && id) {
         this.usageByMessage.set(id, count(usage));
       }
+      const toolUses = content.filter((block) => block.type === 'tool_use');
+      for (const block of toolUses) {
+        this.countCall(block);
+      }
 
-      return content
-        .filter((block) => block.type === 'tool_use')
+      return toolUses
         .map((block) => describeTool(block, this.cwd))
         .filter((entry): entry is string => entry !== null);
+    }
+
+    if (event.type === 'user') {
+      const content: unknown = event.message?.content;
+      for (const block of Array.isArray(content) ? content : []) {
+        if (isBlock(block) && block.type === 'tool_result') {
+          this.countError(block);
+        }
+      }
+
+      return [];
     }
 
     if (event.type === 'rate_limit_event') {
@@ -177,6 +230,51 @@ export class ClaudeStream {
   /** The latest usage windows Claude Code reported, if it reported any. */
   get usage(): UsageLimits | null {
     return this.limits;
+  }
+
+  /** The tools the agent used so far, in the order of their first call. */
+  get tools(): ToolUsage[] {
+    return [...this.usageByTool.values()].slice(0, MAX_TOOLS).map((tool) => ({
+      ...tool,
+      name: clip(tool.name),
+      error_messages: [...tool.error_messages],
+    }));
+  }
+
+  private countCall(block: ToolBlock): void {
+    if (typeof block.name !== 'string' || block.name.length === 0) {
+      return;
+    }
+    if (typeof block.id === 'string') {
+      if (this.toolByUseId.has(block.id)) {
+        return;
+      }
+      this.toolByUseId.set(block.id, block.name);
+    }
+    const tool = this.usageByTool.get(block.name) ?? {
+      name: block.name,
+      calls: 0,
+      errors: 0,
+      error_messages: [],
+    };
+    tool.calls += 1;
+    this.usageByTool.set(block.name, tool);
+  }
+
+  private countError(block: ToolBlock): void {
+    if (block.is_error !== true || typeof block.tool_use_id !== 'string') {
+      return;
+    }
+    const name = this.toolByUseId.get(block.tool_use_id);
+    const tool = name === undefined ? undefined : this.usageByTool.get(name);
+    if (!tool) {
+      return;
+    }
+    tool.errors += 1;
+    const message = clip(mask(resultText(block.content)), MAX_ERROR_MESSAGE);
+    if (message.length > 0 && tool.error_messages.length < MAX_ERROR_MESSAGES) {
+      tool.error_messages.push(message);
+    }
   }
 
   private readLimits(
@@ -264,7 +362,12 @@ export const runClaude: RunClaude = async (request) => {
   if (request.signal.aborted) {
     await waitGroupExit(subprocess.pid);
   }
-  const tokens = { tokens: stream.tokens, ...(stream.usage ? { usage: stream.usage } : {}) };
+  const tools = stream.tools;
+  const tokens = {
+    tokens: stream.tokens,
+    ...(stream.usage ? { usage: stream.usage } : {}),
+    ...(tools.length > 0 ? { tools } : {}),
+  };
 
   if (budgetExceeded) {
     return {

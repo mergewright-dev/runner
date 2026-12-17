@@ -145,6 +145,157 @@ describe('ClaudeStream', () => {
     expect(out).toBe('agent: Edit a.ts\nagent: Write b.ts');
   });
 
+  const use = (id: string, name: string) => ({ type: 'tool_use', id, name });
+  const user = (blocks: unknown) =>
+    JSON.stringify({ type: 'user', message: { role: 'user', content: blocks } });
+  const failed = (toolUseId: string, content?: unknown) => ({
+    type: 'tool_result',
+    tool_use_id: toolUseId,
+    is_error: true,
+    content,
+  });
+
+  it('counts the calls of each tool in the order of first use, once per tool_use id', () => {
+    const stream = new ClaudeStream();
+
+    stream.push(assistant('m1', {}, [use('t1', 'Read'), use('t2', 'Edit')]));
+    stream.push(assistant('m1', {}, [use('t1', 'Read'), use('t2', 'Edit'), use('t3', 'Read')]));
+    stream.push(assistant('m2', {}, [use('t4', 'Glob'), { type: 'tool_use', id: 't5' }]));
+
+    expect(stream.tools).toEqual([
+      { name: 'Read', calls: 2, errors: 0, error_messages: [] },
+      { name: 'Edit', calls: 1, errors: 0, error_messages: [] },
+      { name: 'Glob', calls: 1, errors: 0, error_messages: [] },
+    ]);
+  });
+
+  it('ties a failed tool_result to its tool by the tool_use id', () => {
+    const stream = new ClaudeStream();
+    stream.push(assistant('m1', {}, [use('t1', 'Read'), use('t2', 'Edit')]));
+
+    const logged = stream.push(
+      user([
+        failed('t2', 'String to replace not found'),
+        failed('t1', [
+          { type: 'text', text: 'File does not exist.' },
+          { type: 'image', source: {} },
+          { type: 'text', text: 'Check the path.' },
+        ]),
+      ]),
+    );
+
+    expect(logged).toEqual([]);
+    expect(stream.tools).toEqual([
+      {
+        name: 'Read',
+        calls: 1,
+        errors: 1,
+        error_messages: ['File does not exist. Check the path.'],
+      },
+      { name: 'Edit', calls: 1, errors: 1, error_messages: ['String to replace not found'] },
+    ]);
+  });
+
+  it('ignores results without error, of an unknown id or in an unknown shape', () => {
+    const stream = new ClaudeStream();
+    stream.push(assistant('m1', {}, [use('t1', 'Read')]));
+
+    expect(stream.push(user('plain text of the user'))).toEqual([]);
+    expect(stream.push(JSON.stringify({ type: 'user' }))).toEqual([]);
+    stream.push(
+      user([
+        { type: 'tool_result', tool_use_id: 't1', content: 'fine' },
+        { type: 'tool_result', tool_use_id: 't1', is_error: false, content: 'fine' },
+        failed('unknown', 'boom'),
+        { type: 'tool_result', is_error: true, content: 'boom' },
+        { type: 'text', text: 'hi' },
+        'loose',
+        null,
+      ]),
+    );
+
+    expect(stream.tools).toEqual([{ name: 'Read', calls: 1, errors: 0, error_messages: [] }]);
+  });
+
+  it('counts an error without readable text and keeps no message for it', () => {
+    const stream = new ClaudeStream();
+    stream.push(assistant('m1', {}, [use('t1', 'Read'), use('t2', 'Read'), use('t3', 'Read')]));
+
+    stream.push(user([failed('t1', { odd: true }), failed('t2'), failed('t3', '  \n ')]));
+
+    expect(stream.tools).toEqual([{ name: 'Read', calls: 3, errors: 3, error_messages: [] }]);
+  });
+
+  it('masks the error message and only then truncates it', () => {
+    const secret = `ghp_${'a'.repeat(30)}`;
+    const stream = new ClaudeStream();
+    stream.push(assistant('m1', {}, [use('t1', 'Bash'), use('t2', 'Bash'), use('t3', 'Bash')]));
+
+    stream.push(
+      user([
+        failed('t1', `denied for ${secret}`),
+        failed('t2', `${'x'.repeat(290)} ${secret}`),
+        failed('t3', 'e'.repeat(500)),
+      ]),
+    );
+
+    const [bash] = stream.tools;
+    expect(bash?.error_messages).toEqual([
+      'denied for ***',
+      `${'x'.repeat(290)} ***`,
+      `${'e'.repeat(300)}…`,
+    ]);
+    expect(JSON.stringify(bash)).not.toContain('ghp_');
+  });
+
+  it('keeps at most five messages per tool and goes on counting the errors', () => {
+    const stream = new ClaudeStream();
+    const ids = ['t1', 't2', 't3', 't4', 't5', 't6', 't7'];
+    stream.push(
+      assistant(
+        'm1',
+        {},
+        ids.map((id) => use(id, 'Edit')),
+      ),
+    );
+
+    stream.push(user(ids.map((id) => failed(id, `error ${id}`))));
+
+    expect(stream.tools).toEqual([
+      {
+        name: 'Edit',
+        calls: 7,
+        errors: 7,
+        error_messages: ['error t1', 'error t2', 'error t3', 'error t4', 'error t5'],
+      },
+    ]);
+  });
+
+  it('returns at most fifty tools, with long names truncated', () => {
+    const stream = new ClaudeStream();
+    const names = Array.from({ length: 60 }, (_, index) => `Tool${index}`);
+    stream.push(assistant('m1', {}, [use('long', 'n'.repeat(500))]));
+    stream.push(
+      assistant(
+        'm2',
+        {},
+        names.map((name) => use(`id-${name}`, name)),
+      ),
+    );
+
+    expect(stream.tools).toHaveLength(50);
+    expect(stream.tools[0]?.name).toBe(`${'n'.repeat(120)}…`);
+    expect(stream.tools[49]?.name).toBe('Tool48');
+  });
+
+  it('has no tools when the agent used none', () => {
+    const stream = new ClaudeStream();
+    stream.push(assistant('m1', {}, [{ type: 'text', text: 'hi' }]));
+    stream.push(user([failed('t1', 'boom')]));
+
+    expect(stream.tools).toEqual([]);
+  });
+
   it('turns a line that is not JSON into itself', () => {
     expect(new ClaudeStream().push('plain')).toEqual(['plain']);
   });
