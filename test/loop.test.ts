@@ -4,10 +4,13 @@ import { createPaths } from '../src/config/paths.js';
 import type { JobEnvelope, JobOutcome, ResultBody } from '../src/jobs/types.js';
 import { exec } from '../src/tools/exec.js';
 import {
+  FAST_POLL_INTERVAL_MS,
+  FAST_POLLS_AFTER_RESULT,
   type LoopDeps,
   logLines,
   MAX_LOG_LINE_CHARS,
   MAX_LOG_LINES,
+  POLL_INTERVAL_MS,
   PROGRESS_INTERVAL_MS,
   runLoop,
 } from '../src/worker/loop.js';
@@ -298,6 +301,97 @@ describe('runLoop', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('runLoop polling interval', () => {
+  const empty = (count: number): null[] => Array.from({ length: count }, () => null);
+
+  /** Answers `jobs/next` with each entry in turn, stops on the last one and records the waits. */
+  const scripted = (
+    script: (JobEnvelope | null)[],
+    overrides: Partial<RunnerApi> = {},
+    execute?: LoopDeps['execute'],
+  ) => {
+    const context = setup(overrides, execute);
+    const waits: number[] = [];
+    let call = 0;
+    context.api.next = vi.fn(async () => {
+      const next = script[call++] ?? null;
+      if (call >= script.length) {
+        context.stop.abort();
+      }
+
+      return { job: next, probe: false };
+    });
+    context.deps.sleep = async (ms) => void waits.push(ms);
+
+    return { ...context, waits };
+  };
+
+  it('polls faster after a delivered result, then back at the idle interval', async () => {
+    const { deps, stopper, waits, results } = scripted([
+      job,
+      ...empty(FAST_POLLS_AFTER_RESULT + 1),
+    ]);
+
+    await runLoop(deps, stopper);
+
+    expect(results).toHaveLength(1);
+    expect(waits).toEqual([
+      ...Array.from({ length: FAST_POLLS_AFTER_RESULT }, () => FAST_POLL_INTERVAL_MS),
+      POLL_INTERVAL_MS,
+    ]);
+  });
+
+  it('keeps the idle interval when no job was ever delivered', async () => {
+    const { deps, stopper, waits } = scripted(empty(3));
+
+    await runLoop(deps, stopper);
+
+    expect(waits).toEqual([POLL_INTERVAL_MS, POLL_INTERVAL_MS, POLL_INTERVAL_MS]);
+  });
+
+  it('opens the whole fast window again when another result is delivered', async () => {
+    const { deps, stopper, waits, results } = scripted([
+      job,
+      null,
+      null,
+      job,
+      ...empty(FAST_POLLS_AFTER_RESULT + 1),
+    ]);
+
+    await runLoop(deps, stopper);
+
+    expect(results).toHaveLength(2);
+    expect(waits).toEqual([
+      ...Array.from({ length: 2 + FAST_POLLS_AFTER_RESULT }, () => FAST_POLL_INTERVAL_MS),
+      POLL_INTERVAL_MS,
+    ]);
+  });
+
+  it('keeps the idle interval after a result the backend refused with 409', async () => {
+    const { deps, stopper, waits } = scripted([job, null, null], {
+      result: async () => {
+        throw new ConflictError();
+      },
+    });
+
+    await runLoop(deps, stopper);
+
+    expect(waits).toEqual([POLL_INTERVAL_MS, POLL_INTERVAL_MS]);
+  });
+
+  it('keeps the idle interval after a job killed with the second Ctrl+C', async () => {
+    const { deps, stopper, waits, results, kill } = scripted([job, null, null], {}, async () => {
+      kill.abort();
+      return { ok: false, error_reason: 'unknown' };
+    });
+
+    await runLoop(deps, stopper);
+
+    expect(results).toEqual([]);
+    expect(waits).toEqual([POLL_INTERVAL_MS, POLL_INTERVAL_MS]);
   });
 });
 

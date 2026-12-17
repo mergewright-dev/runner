@@ -9,6 +9,9 @@ import { describeFailure, type Sleep, withRetry } from './retry.js';
 import { describeUsage, type UsageTracker } from './usage.js';
 
 export const POLL_INTERVAL_MS = 5_000;
+/** Right after a delivered result, the next empty answers wait this much instead. */
+export const FAST_POLL_INTERVAL_MS = 1_000;
+export const FAST_POLLS_AFTER_RESULT = 10;
 export const PROGRESS_INTERVAL_MS = 30_000;
 /** The most log lines the backend takes in one request, and the longest line it takes. */
 export const MAX_LOG_LINES = 500;
@@ -60,6 +63,8 @@ export const runLoop = async (deps: LoopDeps, stopper: Stopper): Promise<void> =
     return value;
   };
 
+  let fastPolls = 0;
+
   deps.print(`runner ${deps.version} waiting for jobs`);
   while (!stopper.stop.aborted) {
     const { job, probe } = await retry(() => deps.api.next(deps.version, deps.usage?.latest()));
@@ -67,10 +72,17 @@ export const runLoop = async (deps: LoopDeps, stopper: Stopper): Promise<void> =
       if (probe && (await answerProbe(deps, stopper, retry))) {
         continue;
       }
-      await deps.sleep(POLL_INTERVAL_MS, stopper.stop);
+      if (fastPolls > 0) {
+        fastPolls--;
+        await deps.sleep(FAST_POLL_INTERVAL_MS, stopper.stop);
+      } else {
+        await deps.sleep(POLL_INTERVAL_MS, stopper.stop);
+      }
       continue;
     }
-    await runJob(job, deps, stopper, retry);
+    if (await runJob(job, deps, stopper, retry)) {
+      fastPolls = FAST_POLLS_AFTER_RESULT;
+    }
   }
   deps.print('runner stopped');
 };
@@ -102,12 +114,13 @@ const answerProbe = async (
   }
 };
 
+/** Runs one job and tells whether the backend accepted its result. */
 const runJob = async (
   job: JobEnvelope,
   deps: LoopDeps,
   stopper: Stopper,
   retry: <T>(call: () => Promise<T>) => Promise<T>,
-): Promise<void> => {
+): Promise<boolean> => {
   deps.print(`job #${job.id} ${job.type} (${job.step}) started`);
   const startedAt = Date.now();
   const pending: string[] = [];
@@ -150,10 +163,10 @@ const runJob = async (
     // The executor only comes back once the job's processes have ended: the worktree is free.
     deps.print(`job #${job.id} stopped`);
 
-    return;
+    return false;
   }
   if (stopper.kill.aborted) {
-    return;
+    return false;
   }
 
   try {
@@ -170,10 +183,14 @@ const runJob = async (
     });
     await retry(() => deps.api.result(job.id, body));
     deps.print(`job #${job.id} ${outcome.ok ? 'done' : `failed (${outcome.error_reason})`}`);
+
+    return true;
   } catch (error) {
     if (!(error instanceof ConflictError)) {
       throw error;
     }
     deps.print(`job #${job.id} result refused: the backend took the job back`);
+
+    return false;
   }
 };
