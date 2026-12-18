@@ -299,6 +299,127 @@ describe('checks', () => {
       await executeJob(job('checks', { execution_id: 7, commands: ['true'] }), ctx),
     ).toMatchObject({ ok: true });
   });
+
+  const runChecks = (ctx: Awaited<ReturnType<typeof createContext>>, payload: object) =>
+    executeJob(job('checks', { execution_id: 7, ...payload }), ctx);
+  const tidy = 'printf "hello\\n" > new.txt';
+  const tidyReadme = 'printf "# app formatted\\n" > README.md';
+
+  it('runs the format commands first, so a check failing on the format passes', async () => {
+    const { ctx, worktree } = await prepared();
+    await writeFile(join(worktree, 'new.txt'), 'hello   \n');
+
+    const outcome = await runChecks(ctx, {
+      format_commands: [tidy],
+      commands: ['grep -qx hello new.txt'],
+    });
+
+    expect(outcome).toMatchObject({ ok: true, files_changed: ['new.txt'] });
+    expect(outcome.output).toEqual({
+      results: [{ command: 'grep -qx hello new.txt', exit_code: 0, output: '' }],
+      formatted: ['new.txt'],
+      format_results: [{ command: tidy, exit_code: 0, output: '' }],
+    });
+    expect(outcome.diff).toMatch(/^\+hello$/m);
+    expect(ctx.lines).toContain('format commands changed 1 file(s)');
+  });
+
+  it('reports a file the format commands changed that the round had not touched', async () => {
+    const { ctx, worktree } = await prepared();
+    await writeFile(join(worktree, 'new.txt'), 'hello\n');
+
+    const outcome = await runChecks(ctx, {
+      format_commands: [tidyReadme],
+      commands: ['true'],
+    });
+
+    expect(outcome).toMatchObject({ ok: true, files_changed: ['README.md', 'new.txt'] });
+    expect(outcome.output).toMatchObject({ formatted: ['README.md'] });
+    expect(outcome.diff).toContain('+# app formatted');
+  });
+
+  it('sends no files and no diff when the format commands change nothing', async () => {
+    const { ctx, worktree } = await prepared();
+    await writeFile(join(worktree, 'new.txt'), 'hello\n');
+
+    const outcome = await runChecks(ctx, {
+      format_commands: [tidy],
+      commands: ['true'],
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.output).toMatchObject({ formatted: [] });
+    expect(outcome.files_changed).toBeUndefined();
+    expect(outcome.diff).toBeUndefined();
+  });
+
+  it('does not fail the job when a format command exits non-zero', async () => {
+    const { ctx } = await prepared();
+    const failing = 'echo cannot fix >&2; exit 2';
+
+    const outcome = await runChecks(ctx, {
+      format_commands: [failing],
+      commands: ['true'],
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.output).toMatchObject({
+      formatted: [],
+      format_results: [{ command: failing, exit_code: 2, output: 'cannot fix' }],
+    });
+  });
+
+  it('still fails on a check that fails after the format commands ran', async () => {
+    const { ctx, worktree } = await prepared();
+    await writeFile(join(worktree, 'new.txt'), 'hello   \n');
+
+    const outcome = await runChecks(ctx, {
+      format_commands: [tidy],
+      commands: ['echo broken; exit 1'],
+    });
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      error_reason: 'checks_failed',
+      files_changed: ['new.txt'],
+    });
+    expect(outcome.output).toMatchObject({
+      results: [{ command: 'echo broken; exit 1', exit_code: 1, output: 'broken' }],
+      formatted: ['new.txt'],
+    });
+    expect(outcome.diff).toMatch(/^\+hello$/m);
+  });
+
+  it('reports the files and the diff against base_ref when it is given', async () => {
+    const { ctx, worktree } = await prepared();
+    const base = await gitIn(worktree, 'rev-parse', 'HEAD');
+    await writeFile(join(worktree, 'a.txt'), 'a\n');
+    await gitIn(worktree, 'add', '.');
+    await gitIn(worktree, 'commit', '-m', 'work');
+
+    const outcome = await runChecks(ctx, {
+      format_commands: [tidyReadme],
+      commands: ['true'],
+      base_ref: base,
+    });
+
+    expect(outcome).toMatchObject({ ok: true, files_changed: ['README.md', 'a.txt'] });
+    expect(outcome.output).toMatchObject({ formatted: ['README.md'] });
+    expect(outcome.diff).toMatch(/^\+a$/m);
+    expect(outcome.diff).toContain('+# app formatted');
+  });
+
+  it('answers as before when there are no format commands', async () => {
+    const { ctx, worktree } = await prepared();
+    await writeFile(join(worktree, 'new.txt'), 'hello   \n');
+
+    const outcome = await runChecks(ctx, { commands: ['true'], base_ref: 'HEAD' });
+
+    expect(outcome).toEqual({
+      ok: true,
+      output: { results: [{ command: 'true', exit_code: 0, output: '' }] },
+    });
+  });
 });
 
 describe('agent', () => {

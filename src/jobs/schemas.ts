@@ -35,6 +35,9 @@ export const agentSchema = z.object({
 export const checksSchema = z.object({
   ...base,
   commands: z.array(z.string().min(1)),
+  /** Run before `commands`; what they change is reported against `base_ref`, or `HEAD`. */
+  format_commands: z.array(z.string().min(1)).default([]),
+  base_ref: z.string().min(1).optional(),
   timeout_s: z.number().int().positive().default(900),
 });
 
