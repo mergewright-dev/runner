@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.9.0
+
+### Minor Changes
+
+- 0ddc921: `mergewright start` refuses a second process in the same folder and sends an instance id to the backend, so two processes of one runner never drive the same job.
+
 ## 0.8.0
 
 ### Minor Changes
