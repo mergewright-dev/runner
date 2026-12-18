@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.10.0
+
+### Minor Changes
+
+- 8a5b5a8: The `checks` job runs the project's format commands before the checks and returns the files they changed and the new diff.
+
 ## 0.9.0
 
 ### Minor Changes
