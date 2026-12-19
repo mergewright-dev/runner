@@ -7,6 +7,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The start of the response body, when the backend sent one. */
+    readonly body = '',
   ) {
     super(message);
   }
@@ -41,6 +43,7 @@ const removableWorktreesSchema = z.object({
 });
 
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_ERROR_BODY_CHARS = 1_000;
 
 /** `instance` identifies this runner process to the backend; it goes in every call. */
 export const createApi = (
@@ -68,7 +71,12 @@ export const createApi = (
       throw new ConflictError();
     }
     if (!response.ok) {
-      throw new ApiError(response.status, `Backend answered ${response.status} on ${path}`);
+      const text = await response.text().catch(() => '');
+      throw new ApiError(
+        response.status,
+        `Backend answered ${response.status} on ${path}`,
+        text.slice(0, MAX_ERROR_BODY_CHARS),
+      );
     }
 
     return response;

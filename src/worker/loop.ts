@@ -1,4 +1,4 @@
-import { ConflictError, type RunnerApi } from '../api/client.js';
+import { ApiError, ConflictError, type RunnerApi, UnauthorizedError } from '../api/client.js';
 import type { Paths } from '../config/paths.js';
 import { executeJob } from '../jobs/execute.js';
 import type { JobEnvelope, JobOutcome } from '../jobs/types.js';
@@ -186,11 +186,47 @@ const runJob = async (
 
     return true;
   } catch (error) {
-    if (!(error instanceof ConflictError)) {
+    if (error instanceof ConflictError) {
+      deps.print(`job #${job.id} result refused: the backend took the job back`);
+
+      return false;
+    }
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      return await reportRefusedResult(job, error, Date.now() - startedAt, deps, retry);
+    }
+    throw error;
+  }
+};
+
+/** The backend refused the result (an unexpected 4xx): print why, mark the job failed if possible, move on. */
+const reportRefusedResult = async (
+  job: JobEnvelope,
+  refused: ApiError,
+  durationMs: number,
+  deps: LoopDeps,
+  retry: <T>(call: () => Promise<T>) => Promise<T>,
+): Promise<false> => {
+  deps.print(
+    `job #${job.id} result refused (${refused.status}): ${mask(refused.body || refused.message)}`,
+  );
+  try {
+    await retry(() =>
+      deps.api.result(job.id, {
+        ok: false,
+        error_reason: 'unknown',
+        duration_ms: durationMs,
+        logs: [`The backend refused the result of this job (${refused.status}).`],
+      }),
+    );
+    deps.print(`job #${job.id} marked as failed`);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
       throw error;
     }
-    deps.print(`job #${job.id} result refused: the backend took the job back`);
-
-    return false;
+    deps.print(
+      `job #${job.id} could not be marked as failed: ${error instanceof Error ? error.message : error}`,
+    );
   }
+
+  return false;
 };

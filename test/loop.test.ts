@@ -108,6 +108,51 @@ describe('runLoop', () => {
     await expect(runLoop(deps, stopper)).resolves.toBeUndefined();
   });
 
+  it('keeps going when the backend refuses a result with 422: prints the body and marks the job failed', async () => {
+    const lines: string[] = [];
+    const sent: ResultBody[] = [];
+    const { deps, stopper } = setup({
+      result: async (_id, body) => {
+        if (body.ok) {
+          throw new ApiError(422, 'Backend answered 422', 'logs.1 must be a string');
+        }
+        sent.push(body);
+      },
+    });
+    deps.print = (line) => lines.push(line);
+
+    await expect(runLoop(deps, stopper)).resolves.toBeUndefined();
+
+    expect(lines).toContain('job #5 result refused (422): logs.1 must be a string');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ ok: false, error_reason: 'unknown' });
+  });
+
+  it('keeps going when marking the job failed is refused too', async () => {
+    const lines: string[] = [];
+    const { deps, stopper, api } = setup({
+      result: vi.fn(async () => {
+        throw new ApiError(422, 'Backend answered 422', 'invalid');
+      }),
+    });
+    deps.print = (line) => lines.push(line);
+
+    await expect(runLoop(deps, stopper)).resolves.toBeUndefined();
+
+    expect(api.result).toHaveBeenCalledTimes(2);
+    expect(lines.some((line) => line.includes('could not be marked as failed'))).toBe(true);
+  });
+
+  it('stops for good on 401 when sending the result', async () => {
+    const { deps, stopper } = setup({
+      result: async () => {
+        throw new UnauthorizedError();
+      },
+    });
+
+    await expect(runLoop(deps, stopper)).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+
   it('sends no result for a job killed with the second Ctrl+C', async () => {
     const { deps, stopper, results, kill } = setup({}, async () => {
       kill.abort();

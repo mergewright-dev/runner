@@ -102,6 +102,27 @@ describe('createApi', () => {
     await expect(api.removableWorktrees([2])).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('keeps the start of the response body in the ApiError', async () => {
+    const body = JSON.stringify({ message: 'The logs.2 field must be a string.' });
+    const api = createApi(config, async () => new Response(body, { status: 422 }));
+
+    const error = await api
+      .result(1, { ok: false, duration_ms: 1, logs: [] })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(422);
+    expect((error as ApiError).body).toBe(body);
+  });
+
+  it('cuts a long response body', async () => {
+    const api = createApi(config, async () => new Response('x'.repeat(5000), { status: 422 }));
+
+    const error = await api.progress(1, []).catch((e: unknown) => e);
+
+    expect((error as ApiError).body).toHaveLength(1000);
+  });
+
   it.each([
     [401, UnauthorizedError],
     [409, ConflictError],
