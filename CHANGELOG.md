@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.10.1
+
+### Patch Changes
+
+- 0b7575f: Keep running when the backend refuses a job result with an unexpected 4xx: print the response body, mark the job as failed and move on to the next job instead of exiting.
+
 ## 0.10.0
 
 ### Minor Changes
