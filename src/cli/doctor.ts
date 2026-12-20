@@ -1,6 +1,8 @@
+import { ApiError, UnauthorizedError } from '../api/client.js';
 import { readConfig } from '../config/config.js';
 import type { Paths } from '../config/paths.js';
 import type { Exec } from '../tools/exec.js';
+import { checkBackend } from './login.js';
 import { nodeRequirement } from './version.js';
 
 type Check = { name: string; run: () => Promise<string> };
@@ -14,6 +16,36 @@ const command =
 
     return result.output.split('\n')[0] ?? '';
   };
+
+const gitIdentity =
+  (execImpl: Exec, key: 'user.name' | 'user.email') => async (): Promise<string> => {
+    const result = await execImpl('git', ['config', key]).catch(() => null);
+    const value = result?.exitCode === 0 ? result.output.split('\n')[0]?.trim() : '';
+    if (!value) {
+      throw new Error(`run \`git config --global ${key} "<value>"\`; the runner commits with it`);
+    }
+
+    return value;
+  };
+
+const backendCheck = (configPath: string, fetchImpl: typeof fetch) => async (): Promise<string> => {
+  const config = await readConfig(configPath);
+  try {
+    await checkBackend(config, fetchImpl);
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      throw new Error('the token was refused (401); run `mergewright login` with a new one');
+    }
+    if (error instanceof ApiError) {
+      throw new Error(`${config.url} answered an error: ${error.message}`);
+    }
+    const cause = error instanceof Error ? error.message : String(error);
+
+    throw new Error(`cannot reach ${config.url} (${cause})`);
+  }
+
+  return `${config.url}, token accepted`;
+};
 
 const minimumMajor = (range: string): number => Number(/(\d+)/.exec(range)?.[1] ?? 0);
 
@@ -31,11 +63,14 @@ export const doctor = async (
   execImpl: Exec,
   print = console.log,
   nodeVersion = process.versions.node,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> => {
   const checks: Check[] = [
     { name: 'node', run: nodeCheck(nodeVersion) },
     { name: 'config', run: async () => (await readConfig(paths.config)).url },
     { name: 'git', run: command(execImpl, 'git', ['--version'], 'install git') },
+    { name: 'git user.name', run: gitIdentity(execImpl, 'user.name') },
+    { name: 'git user.email', run: gitIdentity(execImpl, 'user.email') },
     {
       name: 'gh',
       run: command(
@@ -47,8 +82,17 @@ export const doctor = async (
     },
     {
       name: 'claude',
-      run: command(execImpl, 'claude', ['--version'], 'install Claude Code and log in'),
+      run: command(execImpl, 'claude', ['--version'], 'install Claude Code'),
     },
+    {
+      name: 'claude login',
+      run: async () => {
+        await command(execImpl, 'claude', ['auth', 'status'], 'run `claude auth login`')();
+
+        return 'logged in';
+      },
+    },
+    { name: 'backend', run: backendCheck(paths.config, fetchImpl) },
   ];
 
   let allPassed = true;

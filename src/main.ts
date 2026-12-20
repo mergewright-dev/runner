@@ -15,10 +15,18 @@ const program = new Command()
 
 program
   .command('login')
-  .description('Save the backend URL and the runner token')
+  .description(
+    'Save the backend URL and the runner token (from --token-stdin, MERGEWRIGHT_TOKEN or --token)',
+  )
   .requiredOption('--url <url>', 'backend URL')
-  .requiredOption('--token <token>', 'runner token shown in the panel')
-  .action((options: { url: string; token: string }) => login(paths, options));
+  .option('--token-stdin', 'read the runner token from stdin (keeps it out of the shell history)')
+  .option(
+    '--token <token>',
+    'runner token (stays in the shell history and `ps`; prefer the others)',
+  )
+  .action((options: { url: string; token?: string; tokenStdin?: boolean }) =>
+    login(paths, options),
+  );
 
 program
   .command('logout')

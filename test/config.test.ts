@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { MissingConfigError, readConfig, writeConfig } from '../src/config/config.js';
 import { createPaths } from '../src/config/paths.js';
@@ -27,4 +27,26 @@ describe('config', () => {
 
     await expect(writeConfig(paths.config, { url: 'not a url', token: 'x' })).rejects.toThrow();
   });
+
+  it.each([
+    ['http://localhost:8000'],
+    ['http://127.0.0.1'],
+    ['http://[::1]:8000'],
+    ['https://mergewright.test'],
+  ])('reads a hand-edited config with %s', async (url) => {
+    const paths = createPaths(await tempDir());
+    await writeFile(paths.config, JSON.stringify({ url, token: 't' }));
+
+    expect((await readConfig(paths.config)).url).toBe(url);
+  });
+
+  it.each([['http://mergewright.test'], ['http://localhost.evil.test'], ['ftp://x.test']])(
+    'refuses a hand-edited config with %s',
+    async (url) => {
+      const paths = createPaths(await tempDir());
+      await writeFile(paths.config, JSON.stringify({ url, token: 't' }));
+
+      await expect(readConfig(paths.config)).rejects.toThrow(/https/);
+    },
+  );
 });

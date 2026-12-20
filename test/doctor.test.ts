@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { doctor } from '../src/cli/doctor.js';
 import { nodeRequirement } from '../src/cli/version.js';
+import { writeConfig } from '../src/config/config.js';
 import { createPaths } from '../src/config/paths.js';
 import type { Exec } from '../src/tools/exec.js';
 import { tempDir } from './helpers.js';
@@ -34,5 +35,81 @@ describe('doctor node check', () => {
 
     expect(passed).toBe(false);
     expect(line).toBe(`✗ node: found ${version}, update Node to ${nodeRequirement}`);
+  });
+});
+
+const ok = { exitCode: 0, output: 'ok', timedOut: false };
+
+/** Runs the doctor against a fake backend answering `status`, with `exec` overridable per command line. */
+const runDoctor = async (
+  status: number | 'down',
+  exec: (line: string) => Partial<typeof ok> | undefined = () => undefined,
+) => {
+  const paths = createPaths(await tempDir());
+  await writeConfig(paths.config, { url: 'https://mergewright.test', token: 'tok' });
+  const lines: string[] = [];
+  const fetchImpl = (async () => {
+    if (status === 'down') {
+      throw new TypeError('fetch failed');
+    }
+
+    return new Response(status === 200 ? '{"execution_ids":[]}' : '{}', { status });
+  }) as typeof fetch;
+  const passed = await doctor(
+    paths,
+    async (command, args) => ({ ...ok, ...exec(`${command} ${args.join(' ')}`) }),
+    (line) => lines.push(line),
+    `${minimum}.1.0`,
+    fetchImpl,
+  );
+
+  return { passed, lines };
+};
+
+describe('doctor environment checks', () => {
+  it('passes when everything is in place', async () => {
+    const { passed, lines } = await runDoctor(200);
+
+    expect(passed).toBe(true);
+    expect(lines).toContain('✓ backend: https://mergewright.test, token accepted');
+    expect(lines).toContain('✓ claude login: logged in');
+  });
+
+  it.each(['user.name', 'user.email'])('fails when git %s is not set', async (key) => {
+    const { passed, lines } = await runDoctor(200, (line) =>
+      line === `git config ${key}` ? { exitCode: 1, output: '' } : undefined,
+    );
+
+    expect(passed).toBe(false);
+    expect(lines.find((line) => line.startsWith(`✗ git ${key}`))).toContain(key);
+  });
+
+  it('fails when claude is not logged in', async () => {
+    const { passed, lines } = await runDoctor(200, (line) =>
+      line === 'claude auth status' ? { exitCode: 1 } : undefined,
+    );
+
+    expect(passed).toBe(false);
+    expect(lines).toContain('✗ claude login: run `claude auth login`');
+  });
+
+  it('says when the token is refused', async () => {
+    const { passed, lines } = await runDoctor(401);
+
+    expect(passed).toBe(false);
+    expect(lines.find((line) => line.startsWith('✗ backend'))).toContain('401');
+  });
+
+  it('says when the backend is unreachable', async () => {
+    const { passed, lines } = await runDoctor('down');
+
+    expect(passed).toBe(false);
+    expect(lines.find((line) => line.startsWith('✗ backend'))).toContain('cannot reach');
+  });
+
+  it('says when the backend answers an error', async () => {
+    const { lines } = await runDoctor(500);
+
+    expect(lines.find((line) => line.startsWith('✗ backend'))).toContain('500');
   });
 });

@@ -1,6 +1,6 @@
 # mergewright
 
-The open source runner of [mergewright](https://mergewright.177.153.51.176.sslip.io): it takes the
+The open source runner of mergewright: it takes the
 pipeline jobs the mergewright backend dispatches and runs them on your own machine, one step at a
 time. Your repository is cloned, edited and pushed from your machine, with your own Git and Claude
 Code credentials.
@@ -17,13 +17,17 @@ not hold the product's prompts or rules.
 
 ```bash
 npm install --global @mergewright-dev/runner
-mergewright login --url <backend url> --token <runner token>
+echo "<runner token>" | mergewright login --url https://<your mergewright backend> --token-stdin
 mergewright doctor
 mergewright start
 ```
 
-Create the runner token in the mergewright panel, under Runners. `doctor` checks the tools above,
-and `start` waits for jobs.
+Create the runner token in the mergewright panel, under Runners. `login` also reads the token from
+the `MERGEWRIGHT_TOKEN` variable; `--token <token>` works too, but stays in your shell history and
+in `ps`. `login` checks the token with the backend before saving it and refuses a revoked one. The
+backend URL must use https (http only for localhost). `doctor` checks the tools above, your git
+identity (`user.name` and `user.email`), that the backend is reachable and accepts the token, and
+that Claude Code is logged in; `start` waits for jobs.
 
 The configuration lives in `~/.mergewright`. Set `MERGEWRIGHT_HOME` to use another folder, for
 example to run more than one runner on the same machine.
