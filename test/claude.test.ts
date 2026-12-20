@@ -353,9 +353,30 @@ describe('claudeArgs', () => {
     const args = claudeArgs({ tools: ['Read', 'Edit'], cwd }, home);
     const denied = args[args.indexOf('--disallowed-tools') + 1]?.split(',') ?? [];
 
-    for (const dir of ['.ssh', '.aws', '.mergewright', '.config', '.gnupg']) {
+    const dirs = [
+      '.ssh',
+      '.aws',
+      '.mergewright',
+      '.config',
+      '.gnupg',
+      '.claude',
+      '.docker',
+      '.kube',
+    ];
+    for (const dir of dirs) {
       expect(denied).toContain(`Read(//home/dev/${dir}/**)`);
       expect(denied).toContain(`Edit(//home/dev/${dir}/**)`);
+    }
+  });
+
+  it('denies the credential files of the home by their exact path', () => {
+    const args = claudeArgs({ tools: ['Read', 'Edit'], cwd }, home);
+    const denied = args[args.indexOf('--disallowed-tools') + 1]?.split(',') ?? [];
+
+    for (const file of ['.netrc', '.npmrc', '.gitconfig', '.git-credentials', '.claude.json']) {
+      for (const tool of ['Read', 'Edit', 'Grep', 'Glob']) {
+        expect(denied).toContain(`${tool}(//home/dev/${file})`);
+      }
     }
   });
 });

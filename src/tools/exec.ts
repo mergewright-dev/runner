@@ -3,6 +3,9 @@ import { execa } from 'execa';
 
 export const OUTPUT_TAIL_CHARS = 20_000;
 
+/** The most output one command keeps in memory; a process that writes more is stopped. */
+export const MAX_BUFFER_CHARS = 32_000_000;
+
 /** How long a stopped process group gets to leave before it is killed, and again after the kill. */
 export const GROUP_EXIT_GRACE_MS = 5_000;
 
@@ -17,6 +20,8 @@ export type ExecOptions = {
   /** Keeps the whole output instead of its tail, for output that is parsed and not just shown. */
   full?: boolean;
   env?: Record<string, string>;
+  /** Starts from `env` alone instead of adding it to the environment of the runner. */
+  cleanEnv?: boolean;
   onLine?: (line: string) => void;
 };
 
@@ -24,12 +29,40 @@ export type ExecResult = {
   exitCode: number;
   output: string;
   timedOut: boolean;
+  /** The command wrote more than `MAX_BUFFER_CHARS` and was stopped; `output` is what fit. */
+  truncated?: boolean;
 };
 
 export type Exec = (command: string, args: string[], options?: ExecOptions) => Promise<ExecResult>;
 
 export const tail = (text: string, max = OUTPUT_TAIL_CHARS): string =>
   text.length > max ? text.slice(text.length - max) : text;
+
+/** The process groups of the subprocesses running now, so a forced exit can stop them all. */
+const activeGroups = new Set<number>();
+
+/** Registers a detached subprocess until it ends; returns what unregisters it. */
+export const trackGroup = (pid: number | undefined): (() => void) => {
+  if (pid === undefined) {
+    return () => {};
+  }
+  activeGroups.add(pid);
+
+  return () => {
+    activeGroups.delete(pid);
+  };
+};
+
+/** Signals every group that is still running; for a forced exit, where nobody waits for them. */
+export const killActiveGroups = (signal: 'SIGTERM' | 'SIGKILL' = 'SIGKILL'): void => {
+  for (const pid of activeGroups) {
+    try {
+      process.kill(-pid, signal);
+    } catch {
+      // The group is already gone.
+    }
+  }
+};
 
 /** Stops a subprocess started with `detached` together with everything it spawned. */
 export const killGroup = (pid: number | undefined): void => {
@@ -89,36 +122,59 @@ export const exec: Exec = async (command, args, options = {}) => {
   const subprocess = execa(command, args, {
     cwd: options.cwd,
     shell: options.shell ?? false,
-    timeout: options.timeoutMs,
     input: options.input,
     cancelSignal: options.signal,
     detached: true,
     reject: false,
     all: true,
+    maxBuffer: MAX_BUFFER_CHARS,
     stripFinalNewline: true,
+    extendEnv: !options.cleanEnv,
     env: { GIT_TERMINAL_PROMPT: '0', ...options.env },
   });
 
+  const untrack = trackGroup(subprocess.pid);
   const stop = () => killGroup(subprocess.pid);
   options.signal?.addEventListener('abort', stop, { once: true });
+  // The time limit stops the whole group, and escalates to SIGKILL: a child that keeps the output
+  // open would otherwise keep the command from ever ending.
+  let timedOut = false;
+  let leaving: Promise<void> | null = null;
+  const timer =
+    options.timeoutMs === undefined
+      ? null
+      : setTimeout(() => {
+          timedOut = true;
+          killGroup(subprocess.pid);
+          leaving ??= waitGroupExit(subprocess.pid);
+        }, options.timeoutMs);
 
-  if (options.onLine) {
-    for await (const line of subprocess.iterable({ from: 'all' })) {
-      options.onLine(line);
+  let result: Awaited<typeof subprocess>;
+  try {
+    if (options.onLine) {
+      for await (const line of subprocess.iterable({ from: 'all' })) {
+        options.onLine(line);
+      }
     }
+    result = await subprocess;
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+    untrack();
+    options.signal?.removeEventListener('abort', stop);
   }
-
-  const result = await subprocess;
-  options.signal?.removeEventListener('abort', stop);
   if (options.signal?.aborted) {
     await waitGroupExit(subprocess.pid);
   }
+  await leaving;
   const output = result.all ?? '';
 
   return {
     exitCode: result.exitCode ?? 1,
     output: options.full ? output : tail(output),
-    timedOut: result.timedOut,
+    timedOut,
+    truncated: result.isMaxBuffer,
   };
 };
 

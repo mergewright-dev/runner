@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { matchesGlob } from '../src/jobs/conclude.js';
@@ -391,6 +391,27 @@ describe('sync', () => {
           expect(existsSync(join(worktree, 'other/0002-b.md'))).toBe(false);
         });
 
+        it('does not rename through a symlink that leaves the worktree', async () => {
+          const { ctx, worktree } = await sameNumber();
+          await runAgent(ctx, (cwd) => put(cwd, index, '| 0001 | a |\n| 0002 | b |\n'));
+          const outside = await tempDir('mergewright-outside-');
+          await writeFile(join(outside, 'old.md'), 'not yours\n');
+          await symlink(outside, join(worktree, 'lessons/sub'));
+
+          await conclude(ctx, {
+            ...lists,
+            renames: [
+              { from: 'lessons/0001-b.md', to: 'lessons/sub/0002-b.md' },
+              { from: 'lessons/sub/old.md', to: 'lessons/0003.md' },
+            ],
+          });
+
+          expect(await readdir(outside)).toEqual(['old.md']);
+          expect(await readFile(join(outside, 'old.md'), 'utf8')).toBe('not yours\n');
+          expect(existsSync(join(worktree, 'lessons/0001-b.md'))).toBe(true);
+          expect(ctx.lines.join('\n')).toContain('resolves outside the worktree');
+        });
+
         it('refuses the new lesson file when the lists do not come', async () => {
           const { ctx, worktree } = await sameNumber();
           await runAgent(ctx, async (cwd) => {
@@ -427,6 +448,17 @@ describe('sync', () => {
       { glob: 'a+(b).txt', path: 'a+(b).txt', expected: true },
     ])('matches $glob against $path: $expected', ({ glob, path, expected }) => {
       expect(matchesGlob(glob, path)).toBe(expected);
+    });
+
+    it('answers a hostile glob in linear time', () => {
+      const glob = `${'**/'.repeat(40)}*.md`;
+      const path = `${'a/'.repeat(300)}file.txt`;
+      const started = Date.now();
+
+      expect(matchesGlob(glob, path)).toBe(false);
+      expect(matchesGlob(glob, `${'a/'.repeat(300)}file.md`)).toBe(true);
+      expect(matchesGlob(`${'*'.repeat(60)}x`, 'a'.repeat(2_000))).toBe(false);
+      expect(Date.now() - started).toBeLessThan(1_000);
     });
   });
 

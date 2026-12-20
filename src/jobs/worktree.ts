@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { realpath } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, relative } from 'node:path';
 import { git, gitSucceeds } from '../tools/git.js';
 import type { JobContext } from './types.js';
 
@@ -14,6 +15,30 @@ export const requireWorktree = (executionId: number, ctx: JobContext): string =>
   }
 
   return worktree;
+};
+
+/** The closest folder of `path` that exists, so a symlink on the way can be resolved before anything is created. */
+const existingAncestor = async (path: string): Promise<string> => {
+  let current = path;
+  while (!(await lstat(current).catch(() => null))) {
+    current = dirname(current);
+  }
+
+  return current;
+};
+
+/** Whether `target`, with every symlink on its way resolved, still lies inside the worktree. */
+export const staysInside = async (worktree: string, target: string): Promise<boolean> => {
+  const root = await realpath(worktree);
+  const ancestor = await realpath(await existingAncestor(dirname(target)));
+  const out = relative(root, ancestor);
+  if (out.startsWith('..') || isAbsolute(out)) {
+    return false;
+  }
+  // A symlink as the file itself would be followed by the write.
+  const leaf = await lstat(target).catch(() => null);
+
+  return leaf === null || !leaf.isSymbolicLink();
 };
 
 const realPathOf = (path: string): Promise<string | null> => realpath(path).catch(() => null);

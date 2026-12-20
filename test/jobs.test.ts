@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createPaths } from '../src/config/paths.js';
 import { parseAgentJson } from '../src/jobs/agent.js';
 import { executeJob } from '../src/jobs/execute.js';
 import type { RunClaude } from '../src/tools/claude.js';
-import { exec, OUTPUT_TAIL_CHARS } from '../src/tools/exec.js';
+import { type Exec, exec, MAX_BUFFER_CHARS, OUTPUT_TAIL_CHARS } from '../src/tools/exec.js';
+import { MAX_DIFF_CHARS, NETWORK_TIMEOUT_MS } from '../src/tools/git.js';
 import {
   configureIdentity,
   createContext,
@@ -38,6 +39,25 @@ const prepared = async (overrides = {}) => {
 };
 
 describe('exec', () => {
+  it('stops what a timed out command spawned, not only the command', async () => {
+    const pids: number[] = [];
+
+    const result = await exec('sh', ['-c', 'sleep 300 & echo $! ; wait'], {
+      timeoutMs: 500,
+      onLine: (line) => pids.push(Number(line)),
+    });
+
+    expect(result.timedOut).toBe(true);
+    expect(() => process.kill(pids[0] as number, 0)).toThrow();
+  });
+
+  it('stops a command that writes more than it may keep, and says so', async () => {
+    const result = await exec('sh', ['-c', 'yes | head -c 80000000'], { full: true });
+
+    expect(result.truncated).toBe(true);
+    expect(result.output.length).toBeLessThan(MAX_BUFFER_CHARS + 1_000_000);
+  }, 30_000);
+
   it('runs the command in a process group of its own', async () => {
     const own = await exec('ps', ['-o', 'pgid=', '-p', String(process.pid)]);
     const child = await exec('ps -o pgid= -p $$', [], { shell: true });
@@ -87,6 +107,18 @@ describe('executeJob', () => {
       error_reason: 'invalid_output',
     });
   });
+
+  it.each([['constructor'], ['toString'], ['__proto__'], ['hasOwnProperty'], [42], [null]])(
+    'refuses the hostile job type %s without throwing',
+    async (type) => {
+      const ctx = await createContext();
+
+      expect(await executeJob(job(type as string, {}), ctx)).toEqual({
+        ok: false,
+        error_reason: 'invalid_output',
+      });
+    },
+  );
 
   it('reports a missing worktree as unknown', async () => {
     const ctx = await createContext();
@@ -139,6 +171,115 @@ describe('prepare', () => {
 
     expect(again.output).toMatchObject({ head_sha: head });
     expect(fresh.output).toMatchObject({ head_sha: head });
+  });
+});
+
+describe('network commands', () => {
+  it('run with a timeout and the cancel signal of the job', async () => {
+    const seen: { command: string; args: string[]; timeoutMs?: number; signal?: AbortSignal }[] =
+      [];
+    const recording: Exec = (command, args, options) => {
+      seen.push({ command, args, timeoutMs: options?.timeoutMs, signal: options?.signal });
+
+      return exec(command, args, options);
+    };
+    const { ctx, origin, worktree } = await prepared({ exec: recording });
+    await executeJob(
+      job('prepare', {
+        execution_id: 7,
+        repo_url: originUrl(origin),
+        base_branch: 'main',
+        branch: 'mergewright/task-1',
+      }),
+      ctx,
+    );
+    await writeFile(join(worktree, 'a.txt'), 'a');
+    await executeJob(
+      job('publish', { execution_id: 7, base_branch: 'main', title: 'feat: a', body: 'b' }),
+      ctx,
+    );
+
+    const remote = seen.filter(
+      (call) =>
+        call.command === 'git' &&
+        ['clone', 'fetch', 'push'].some((verb) => call.args.includes(verb)),
+    );
+    expect(
+      remote.map((call) => call.args.find((arg) => ['clone', 'fetch', 'push'].includes(arg))),
+    ).toEqual(expect.arrayContaining(['clone', 'fetch', 'push']));
+    for (const call of remote) {
+      expect(call.timeoutMs).toBe(NETWORK_TIMEOUT_MS);
+      expect(call.signal).toBe(ctx.signal);
+    }
+  });
+});
+
+describe('prepare after trouble', () => {
+  const prepareJob = (origin: string, branch = 'mergewright/task-1', executionId = 7) =>
+    job('prepare', {
+      execution_id: executionId,
+      repo_url: originUrl(origin),
+      base_branch: 'main',
+      branch,
+    });
+
+  it('clones again when an interrupted clone left a folder that is not a repository', async () => {
+    const ctx = await createContext();
+    const origin = await createOrigin();
+    const repo = ctx.paths.repo(originUrl(origin));
+    await mkdir(join(repo, 'objects'), { recursive: true });
+    await writeFile(join(repo, 'HEAD'), 'garbage');
+
+    const outcome = await executeJob(prepareJob(origin), ctx);
+
+    expect(outcome.ok).toBe(true);
+    expect(await gitIn(repo, 'rev-parse', '--show-toplevel')).toContain('repos');
+    expect(existsSync(`${repo}.cloning`)).toBe(false);
+  });
+
+  it('does not clone again over a valid repository when the fetch fails', async () => {
+    const { ctx, origin } = await prepared();
+    const repo = ctx.paths.repo(originUrl(origin));
+    await gitIn(repo, 'remote', 'set-url', 'origin', '/nowhere/at/all.git');
+    await gitIn(repo, 'config', 'marker.kept', 'yes');
+
+    const outcome = await executeJob(prepareJob(origin, 'mergewright/task-3', 8), ctx);
+
+    expect(outcome).toMatchObject({ ok: false, error_reason: 'unknown' });
+    expect(await gitIn(repo, 'config', 'marker.kept')).toBe('yes');
+  });
+
+  it('keeps and reports local commits that were never published', async () => {
+    const { ctx, origin, worktree } = await prepared();
+    await writeFile(join(worktree, 'work.txt'), 'unpublished');
+    await gitIn(worktree, 'add', '.');
+    await gitIn(worktree, 'commit', '-m', 'local work');
+    const lost = await gitIn(worktree, 'rev-parse', 'HEAD');
+    await rm(worktree, { recursive: true, force: true });
+
+    const outcome = await executeJob(prepareJob(origin), ctx);
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.output).toMatchObject({
+      warnings: [expect.stringContaining('1 unpublished commit(s) of mergewright/task-1')],
+    });
+    const repo = ctx.paths.repo(originUrl(origin));
+    const backups = await gitIn(
+      repo,
+      'for-each-ref',
+      '--format=%(objectname)',
+      'refs/mergewright/backup/',
+    );
+    expect(backups).toBe(lost);
+    expect(existsSync(join(worktree, 'work.txt'))).toBe(false);
+  });
+
+  it('says nothing when there is nothing unpublished', async () => {
+    const { ctx, origin } = await prepared();
+
+    const outcome = await executeJob(prepareJob(origin), ctx);
+
+    expect(outcome.output).not.toHaveProperty('warnings');
   });
 });
 
@@ -270,6 +411,58 @@ describe('checks', () => {
     expect(outcome.output).toEqual({
       results: [{ command: expect.any(String), exit_code: 0, output: 'red 1 0' }],
     });
+  });
+
+  it('hands the commands a reduced environment, keeping the tools they need', async () => {
+    const secret = ['ghp', '_', 'x'.repeat(30)].join('');
+    process.env.MERGEWRIGHT_TEST_TOKEN = secret;
+    process.env.MERGEWRIGHT_TEST_EXTRA = 'kept';
+    process.env.MERGEWRIGHT_CHECKS_ENV = 'MERGEWRIGHT_TEST_EXTRA';
+    try {
+      const { ctx } = await prepared();
+
+      const outcome = await executeJob(
+        job('checks', {
+          execution_id: 7,
+          commands: ['env', 'git --version', 'node --version'],
+        }),
+        ctx,
+      );
+
+      expect(outcome.ok).toBe(true);
+      const [env, gitVersion, nodeVersion] = (outcome.output as { results: { output: string }[] })
+        .results;
+      expect(env?.output).not.toContain('MERGEWRIGHT_TEST_TOKEN');
+      expect(env?.output).toContain('MERGEWRIGHT_TEST_EXTRA=kept');
+      expect(env?.output).toContain(`HOME=${process.env.HOME}`);
+      expect(gitVersion?.output).toContain('git version');
+      expect(nodeVersion?.output).toMatch(/^v\d+/);
+    } finally {
+      delete process.env.MERGEWRIGHT_TEST_TOKEN;
+      delete process.env.MERGEWRIGHT_TEST_EXTRA;
+      delete process.env.MERGEWRIGHT_CHECKS_ENV;
+    }
+  });
+
+  it('masks the output before cutting it to its tail', async () => {
+    const { ctx } = await prepared();
+    const dashes = '-----';
+    const begin = `${dashes}BEGIN RSA PRIVATE KEY${dashes}`;
+    const end = `${dashes}END RSA PRIVATE KEY${dashes}`;
+
+    const outcome = await executeJob(
+      job('checks', {
+        execution_id: 7,
+        commands: [
+          `echo '${begin}'; head -c 30000 /dev/zero | tr '\\0' 'a'; echo; echo '${end}'; echo done`,
+        ],
+      }),
+      ctx,
+    );
+
+    const [result] = (outcome.output as { results: { output: string }[] }).results;
+    expect(result?.output).not.toContain('aaaa');
+    expect(result?.output).toBe('***\ndone');
   });
 
   it('runs every command and fails when one exits non-zero', async () => {
@@ -456,6 +649,47 @@ describe('agent', () => {
     });
     expect(outcome.diff).toContain('+hello');
   });
+
+  it('cuts a diff that is too large and says so', async () => {
+    const huge: RunClaude = async (request) => {
+      await writeFile(join(request.cwd, 'huge.txt'), 'x'.repeat(MAX_DIFF_CHARS + 50_000));
+
+      return {
+        status: 'completed',
+        text: '{}',
+        tokens: { in: 1, cacheWrite: 0, cacheRead: 0, out: 1 },
+      };
+    };
+    const { ctx } = await prepared({ runClaude: huge });
+
+    const outcome = await executeJob(
+      job('agent', { execution_id: 7, prompt: 'x', tools: ['Edit'], max_tokens: 1000 }),
+      ctx,
+    );
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.diff?.length).toBeLessThan(MAX_DIFF_CHARS + 200);
+    expect(outcome.diff).toContain('[diff truncated');
+    expect(outcome.files_changed).toEqual(['huge.txt']);
+  });
+
+  it.each([['Bash'], ['WebFetch'], ['Read', 'Bash'], ['mcp__x__y']])(
+    'refuses the tools %s without running the agent',
+    async (...tools) => {
+      const { ctx } = await prepared();
+
+      const outcome = await executeJob(
+        job('agent', { execution_id: 7, prompt: 'x', tools, max_tokens: 1000 }),
+        ctx,
+      );
+
+      expect(outcome).toMatchObject({
+        ok: false,
+        error_reason: 'invalid_output',
+        output: { message: expect.stringContaining(tools.at(-1) as string) },
+      });
+    },
+  );
 
   it('returns a diff longer than the output tail from its start', async () => {
     const writingClaude: RunClaude = async (request) => {
@@ -719,6 +953,53 @@ describe('publish', () => {
       error_reason: 'commit_rejected',
       output: { message: expect.stringContaining('subject must be type: subject') },
     });
+    expect(calls).toEqual([]);
+    expect(await gitIn(origin, 'branch', '--list', 'mergewright/task-1')).toBe('');
+  });
+
+  it('refuses to publish from the base branch or a detached HEAD, without pushing', async () => {
+    const calls: string[][] = [];
+    const exec = withFakeGh(() => ({ exitCode: 0, output: '' }), calls);
+    const { ctx, origin, worktree } = await prepared({ exec });
+    await writeFile(join(worktree, 'feature.txt'), 'x');
+
+    expect(
+      await executeJob(job('publish', { ...payload, base_branch: 'mergewright/task-1' }), ctx),
+    ).toMatchObject({ ok: false, error_reason: 'invalid_output' });
+
+    await gitIn(worktree, 'checkout', '--detach');
+    expect(await executeJob(job('publish', payload), ctx)).toMatchObject({
+      ok: false,
+      error_reason: 'invalid_output',
+    });
+    expect(calls).toEqual([]);
+    expect(await gitIn(origin, 'branch', '--list', 'mergewright/task-1')).toBe('');
+    expect(await gitIn(origin, 'log', '-1', '--format=%s', 'main')).toBe('init');
+  });
+
+  it('refuses to commit a new file that holds a secret, without repeating it', async () => {
+    const calls: string[][] = [];
+    const exec = withFakeGh(() => ({ exitCode: 0, output: '' }), calls);
+    const { ctx, origin, worktree } = await prepared({ exec });
+    // Built in pieces so the pre-push scan does not flag this file.
+    const token = ['ghp', '_', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('');
+    await writeFile(join(worktree, 'notes.md'), `deploy with ${token}\n`);
+    await writeFile(join(worktree, '.env'), 'APP_KEY=base64:abc\n');
+    await writeFile(join(worktree, '.env.example'), 'APP_KEY=\n');
+    await writeFile(join(worktree, 'fine.md'), 'nothing here\n');
+
+    const outcome = await executeJob(job('publish', payload), ctx);
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      error_reason: 'invalid_output',
+      output: { message: expect.stringContaining('notes.md') },
+    });
+    expect(JSON.stringify(outcome)).not.toContain(token);
+    expect(JSON.stringify(outcome)).toContain('.env,');
+    expect(JSON.stringify(outcome)).not.toContain('.env.example');
+    expect(JSON.stringify(outcome)).not.toContain('fine.md');
+    expect(ctx.lines.join('\n')).not.toContain(token);
     expect(calls).toEqual([]);
     expect(await gitIn(origin, 'branch', '--list', 'mergewright/task-1')).toBe('');
   });

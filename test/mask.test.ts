@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MASK, mask, maskDeep } from '../src/mask/mask.js';
+import { createLineMasker, MASK, mask, maskDeep, registerSecret } from '../src/mask/mask.js';
 
 describe('mask', () => {
   it.each([
@@ -42,5 +42,58 @@ describe('mask', () => {
     };
 
     expect(maskDeep(value)).toEqual({ logs: [MASK], output: { n: 1, text: `Bearer ${MASK}` } });
+  });
+
+  it.each([
+    ['GITHUB_TOKEN=abc123', `GITHUB_TOKEN=${MASK}`],
+    ['export DB_PASSWORD="hunter two"', `export DB_PASSWORD=${MASK}`],
+    ['password: swordfish', `password: ${MASK}`],
+    ['{"api_key": "k-123"}', `{"api_key": ${MASK}}`],
+    ['STRIPE_SECRET=abc; next', `STRIPE_SECRET=${MASK}; next`],
+    ['Authorization: Basic dXNlcjpwYXNz', `Authorization: Basic ${MASK}`],
+  ])('hides the value of %s', (text, expected) => {
+    expect(mask(text)).toBe(expected);
+  });
+
+  it('hides the password of a URL and keeps its host', () => {
+    expect(mask('git clone https://ci-bot:s3cr3t@github.com/acme/app.git')).toBe(
+      `git clone https://${MASK}@github.com/acme/app.git`,
+    );
+  });
+
+  it('keeps ordinary lines that only mention these words', () => {
+    for (const text of [
+      'max_tokens: 1000',
+      'tokens_in 120',
+      'Token ceiling of 5000 exceeded',
+      'git@github.com:acme/app.git',
+      'ssh://git@github.com/acme/app.git',
+      'author: Ana',
+      'run the secret scanner',
+    ]) {
+      expect(mask(text)).toBe(text);
+    }
+  });
+
+  it('hides a registered secret in any format, and forgets it afterwards', () => {
+    const value = ['runner', 'token', '12345678'].join('-');
+    const forget = registerSecret(value);
+
+    expect(mask(`sent ${value} to the backend`)).toBe(`sent ${MASK} to the backend`);
+    forget();
+    expect(mask(`sent ${value}`)).toBe(`sent ${value}`);
+    registerSecret('short')();
+    expect(mask('short')).toBe('short');
+  });
+
+  it('follows a private key across log lines', () => {
+    const dashes = '-----';
+    const masker = createLineMasker();
+
+    expect(masker('before')).toBe('before');
+    expect(masker(`${dashes}BEGIN RSA PRIVATE KEY${dashes}`)).toBe(MASK);
+    expect(masker('MIIEowIBAAKCAQEA')).toBe(MASK);
+    expect(masker(`${dashes}END RSA PRIVATE KEY${dashes}`)).toBe(MASK);
+    expect(masker('after')).toBe('after');
   });
 });

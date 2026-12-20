@@ -38,12 +38,17 @@ export const repoUrl = z
     return /^git@\w[\w.-]*:\w[\w.-]*(\/\w[\w.-]*)+$/.test(value) && !value.includes('..');
   }, 'repo_url must be https://... or git@host:owner/repo');
 
-export const prepareSchema = z.object({
-  ...base,
-  repo_url: repoUrl,
-  base_branch: branchName,
-  branch: branchName,
-});
+export const prepareSchema = z
+  .object({
+    ...base,
+    repo_url: repoUrl,
+    base_branch: branchName,
+    branch: branchName,
+  })
+  .refine((payload) => payload.branch !== payload.base_branch, {
+    message: 'branch must differ from base_branch',
+    path: ['branch'],
+  });
 
 export const agentSchema = z.object({
   ...base,

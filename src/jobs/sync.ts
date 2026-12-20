@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CommandError } from '../tools/exec.js';
-import { changedFiles, git, gitSucceeds } from '../tools/git.js';
+import { changedFiles, git, gitDiff, gitRemote, gitSucceeds } from '../tools/git.js';
 import { concludeMerge } from './conclude.js';
 import type { SyncPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
@@ -80,7 +80,7 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
     }
 
     ctx.log(`fetching ${base}`);
-    await git(ctx.exec, worktree, 'fetch', '--prune', '--', 'origin');
+    await gitRemote(ctx.exec, worktree, ctx.signal, 'fetch', '--prune', '--', 'origin');
 
     const baseSha = await git(ctx.exec, worktree, 'rev-parse', base);
     const branchHead = await git(ctx.exec, worktree, 'rev-parse', 'HEAD');
@@ -120,7 +120,7 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
         },
         // Against the new tip of the base branch, so only what the branch changed is checked and reviewed.
         files_changed: await changedFiles(ctx.exec, worktree, baseSha),
-        diff: await git(ctx.exec, worktree, 'diff', baseSha),
+        diff: await gitDiff(ctx.exec, worktree, baseSha),
       };
     }
 

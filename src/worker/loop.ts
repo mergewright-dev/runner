@@ -2,7 +2,7 @@ import { ApiError, ConflictError, type RunnerApi, UnauthorizedError } from '../a
 import type { Paths } from '../config/paths.js';
 import { executeJob } from '../jobs/execute.js';
 import type { JobEnvelope, JobOutcome } from '../jobs/types.js';
-import { mask, maskDeep } from '../mask/mask.js';
+import { createLineMasker, mask, maskDeep } from '../mask/mask.js';
 import type { RunClaude } from '../tools/claude.js';
 import type { Exec } from '../tools/exec.js';
 import { describeFailure, type Sleep, withRetry } from './retry.js';
@@ -125,10 +125,12 @@ const runJob = async (
   const startedAt = Date.now();
   const pending: string[] = [];
   const lost = new AbortController();
+  let unauthorized: UnauthorizedError | null = null;
   const signal = AbortSignal.any([stopper.kill, lost.signal]);
 
+  const maskLine = createLineMasker();
   const log = (line: string) => {
-    for (const masked of logLines(mask(line))) {
+    for (const masked of logLines(maskLine(line))) {
       pending.push(masked);
       deps.print(`  ${masked}`);
     }
@@ -139,6 +141,10 @@ const runJob = async (
     deps.api.progress(job.id, lines).catch((error: unknown) => {
       if (error instanceof ConflictError) {
         deps.print(`job #${job.id} was taken back by the backend; stopping it`);
+        lost.abort();
+      } else if (error instanceof UnauthorizedError) {
+        deps.print(`job #${job.id} stopped: the backend refused the runner token`);
+        unauthorized = error;
         lost.abort();
       } else {
         pending.unshift(...lines);
@@ -159,6 +165,9 @@ const runJob = async (
     clearInterval(heartbeat);
   }
 
+  if (unauthorized) {
+    throw unauthorized;
+  }
   if (lost.signal.aborted) {
     // The executor only comes back once the job's processes have ended: the worktree is free.
     deps.print(`job #${job.id} stopped`);

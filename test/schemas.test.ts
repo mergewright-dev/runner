@@ -50,6 +50,12 @@ describe('prepareSchema', () => {
     expect(prepareSchema.safeParse(prepare({ base_branch: branch })).success).toBe(false);
   });
 
+  it('refuses a branch equal to the base branch', () => {
+    expect(prepareSchema.safeParse(prepare({ branch: 'main', base_branch: 'main' })).success).toBe(
+      false,
+    );
+  });
+
   it('accepts ordinary branch names', () => {
     expect(prepareSchema.safeParse(prepare({ branch: 'release/1.2.x_a-b' })).success).toBe(true);
   });

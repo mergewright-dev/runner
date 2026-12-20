@@ -292,6 +292,40 @@ describe('runLoop', () => {
     expect(api.next).toHaveBeenCalledTimes(2);
   });
 
+  it('stops the job on a 401 in the heartbeat and ends the runner once the job has ended', async () => {
+    vi.useFakeTimers();
+    try {
+      let ended = false;
+      const { deps, stopper, api } = setup(
+        {
+          progress: vi.fn(async () => {
+            throw new UnauthorizedError();
+          }),
+        },
+        async (_job, ctx) => {
+          await new Promise<void>((resolve) => {
+            ctx.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          ended = true;
+
+          return { ok: false, error_reason: 'unknown' };
+        },
+      );
+      api.next = vi.fn(async () => ({ job, probe: false }));
+
+      const running = runLoop(deps, stopper);
+      const rejected = expect(running).rejects.toBeInstanceOf(UnauthorizedError);
+      await vi.advanceTimersByTimeAsync(PROGRESS_INTERVAL_MS + 1_000);
+      await rejected;
+
+      expect(ended).toBe(true);
+      expect(api.result).not.toHaveBeenCalled();
+      expect(api.next).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('waits for a job the backend took back to end before asking for another', async () => {
     vi.useFakeTimers();
     try {

@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { execa } from 'execa';
 import { mask } from '../mask/mask.js';
-import { killGroup, tail, waitGroupExit } from './exec.js';
+import { killGroup, tail, trackGroup, waitGroupExit } from './exec.js';
 
 export type ClaudeRequest = {
   cwd: string;
@@ -13,6 +13,20 @@ export type ClaudeRequest = {
   model?: string;
   signal: AbortSignal;
   onLine: (line: string) => void;
+  /** Wall-clock ceiling of the run; defaults to `agentTimeoutMs()`. */
+  timeoutMs?: number;
+};
+
+/** How long one agent run may last when the runner is not told otherwise. */
+export const DEFAULT_AGENT_TIMEOUT_MINUTES = 60;
+
+/** The ceiling of one agent run: `MERGEWRIGHT_AGENT_TIMEOUT_MINUTES` of the runner, else 60 minutes. */
+export const agentTimeoutMs = (env: NodeJS.ProcessEnv = process.env): number => {
+  const minutes = Number(env.MERGEWRIGHT_AGENT_TIMEOUT_MINUTES);
+
+  return (
+    (Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_AGENT_TIMEOUT_MINUTES) * 60_000
+  );
 };
 
 /** The four token kinds Claude Code reports for a run. */
@@ -317,8 +331,41 @@ export class ClaudeStream {
   }
 }
 
+/** The only tools the runner hands to the agent, whatever the backend asks for: file tools, scoped to the worktree. */
+export const AGENT_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', 'Edit', 'Write'];
+
 /** Folders that hold credentials; the agent never reads or writes them, whatever else is allowed. */
-const SECRET_DIRS = ['.ssh', '.aws', '.mergewright', '.config', '.gnupg'];
+const SECRET_DIRS = [
+  '.ssh',
+  '.aws',
+  '.mergewright',
+  '.config',
+  '.gnupg',
+  '.claude',
+  '.docker',
+  '.kube',
+  '.azure',
+  '.composer',
+  '.cargo',
+  '.m2',
+  '.password-store',
+  'Library/Keychains',
+];
+
+/** Files of the home that hold credentials or the history of commands that had them. */
+const SECRET_FILES = [
+  '.netrc',
+  '.npmrc',
+  '.yarnrc',
+  '.pypirc',
+  '.gitconfig',
+  '.git-credentials',
+  '.pgpass',
+  '.vault-token',
+  '.claude.json',
+  '.bash_history',
+  '.zsh_history',
+];
 
 /** A path rule anchored at the filesystem root (`//`), which is how Claude Code spells an absolute path. */
 const absolute = (path: string, suffix = '/**') => `/${path}${suffix}`;
@@ -333,7 +380,7 @@ const realPath = (path: string): string => {
 
 /**
  * Scopes the file tools to the worktree: Edit covers Write too, and Read, Grep and Glob each get the
- * same folder. A tool this does not know keeps its bare name. The secret folders are denied on top.
+ * same folder. A tool this does not know keeps its bare name. The secret folders and files of the home are denied on top.
  */
 export const claudeScope = (
   tools: string[],
@@ -359,11 +406,15 @@ export const claudeScope = (
   }
 
   const homes = [...new Set([home, realPath(home)])];
-  const denied = homes.flatMap((root) =>
-    SECRET_DIRS.flatMap((dir) =>
-      ['Read', 'Edit', 'Grep', 'Glob'].map((tool) => `${tool}(${absolute(join(root, dir))})`),
+  const fileTools = ['Read', 'Edit', 'Grep', 'Glob'];
+  const denied = homes.flatMap((root) => [
+    ...SECRET_DIRS.flatMap((dir) =>
+      fileTools.map((tool) => `${tool}(${absolute(join(root, dir))})`),
     ),
-  );
+    ...SECRET_FILES.flatMap((file) =>
+      fileTools.map((tool) => `${tool}(${absolute(join(root, file), '')})`),
+    ),
+  ]);
 
   return { allowed: [...allowed], denied };
 };
@@ -400,30 +451,50 @@ export const runClaude: RunClaude = async (request) => {
   const subprocess = execa('claude', claudeArgs(request), {
     cwd: request.cwd,
     input: request.prompt,
-    cancelSignal: request.signal,
     detached: true,
     reject: false,
     stderr: 'pipe',
   });
-  const stop = () => killGroup(subprocess.pid);
-  request.signal.addEventListener('abort', stop, { once: true });
-  let budgetExceeded = false;
-
-  for await (const line of subprocess.iterable()) {
-    for (const logLine of stream.push(line)) {
-      request.onLine(logLine);
-    }
-    if (stream.budgeted > request.maxTokens && !budgetExceeded) {
-      budgetExceeded = true;
-      subprocess.kill();
-    }
-  }
-
-  const result = await subprocess;
-  request.signal.removeEventListener('abort', stop);
+  const untrack = trackGroup(subprocess.pid);
+  // Any end the runner forces (cancel, budget, time) stops the whole group and waits for it to
+  // leave, so nothing the agent spawned writes to the worktree afterwards. The wait also escalates
+  // to SIGKILL, which is what frees the output stream when a child holds it open.
+  let leaving: Promise<void> | null = null;
+  const terminate = () => {
+    killGroup(subprocess.pid);
+    leaving ??= waitGroupExit(subprocess.pid);
+  };
+  request.signal.addEventListener('abort', terminate, { once: true });
   if (request.signal.aborted) {
-    await waitGroupExit(subprocess.pid);
+    terminate();
   }
+  let budgetExceeded = false;
+  let timedOut = false;
+  const timeoutMs = request.timeoutMs ?? agentTimeoutMs();
+  const timer = setTimeout(() => {
+    timedOut = true;
+    terminate();
+  }, timeoutMs);
+
+  let result: Awaited<typeof subprocess>;
+  try {
+    for await (const line of subprocess.iterable()) {
+      for (const logLine of stream.push(line)) {
+        request.onLine(logLine);
+      }
+      if (stream.budgeted > request.maxTokens && !budgetExceeded) {
+        budgetExceeded = true;
+        terminate();
+      }
+    }
+
+    result = await subprocess;
+  } finally {
+    clearTimeout(timer);
+    untrack();
+    request.signal.removeEventListener('abort', terminate);
+  }
+  await leaving;
   const tools = stream.tools;
   const tokens = {
     tokens: stream.tokens,
@@ -435,6 +506,13 @@ export const runClaude: RunClaude = async (request) => {
     return {
       status: 'budget_exceeded',
       message: `Token ceiling of ${request.maxTokens} exceeded`,
+      ...tokens,
+    };
+  }
+  if (timedOut) {
+    return {
+      status: 'failed',
+      message: `The agent passed the time limit of ${Math.round(timeoutMs / 1_000)}s and was stopped`,
       ...tokens,
     };
   }

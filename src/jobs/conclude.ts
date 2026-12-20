@@ -1,9 +1,10 @@
 import { access, mkdir, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { CommandError } from '../tools/exec.js';
-import { changedFiles, git, gitSucceeds } from '../tools/git.js';
+import { changedFiles, git, gitDiff, gitSucceeds } from '../tools/git.js';
 import type { SyncPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
+import { staysInside } from './worktree.js';
 
 const MAX_COMMITS = 50;
 const MAX_REJECTION_CHARS = 4_000;
@@ -19,21 +20,82 @@ export const hasConflictMarker = (content: string): boolean =>
         line.startsWith('<<<<<<< ') || line.startsWith('>>>>>>> ') || line.trimEnd() === '=======',
     );
 
-const GLOB_TOKENS = new Map([
-  ['**/', '(?:.*/)?'],
-  ['**', '.*'],
-  ['*', '[^/]*'],
-  ['?', '[^/]'],
-]);
+type GlobToken =
+  | { kind: 'literal'; char: string }
+  | { kind: 'one' | 'star' | 'deep' | 'deepSlash' };
 
-/** `*` matches inside one folder, `**` across folders (`**` plus slash also matches none) and `?` one character. */
+const MAX_GLOB_CHARS = 1_000;
+const MAX_PATH_CHARS = 4_096;
+
+const globTokens = (glob: string): GlobToken[] => {
+  const tokens: GlobToken[] = [];
+  for (let at = 0; at < glob.length; ) {
+    if (glob.startsWith('**/', at)) {
+      tokens.push({ kind: 'deepSlash' });
+      at += 3;
+    } else if (glob.startsWith('**', at)) {
+      tokens.push({ kind: 'deep' });
+      at += 2;
+    } else if (glob[at] === '*') {
+      tokens.push({ kind: 'star' });
+      at += 1;
+    } else if (glob[at] === '?') {
+      tokens.push({ kind: 'one' });
+      at += 1;
+    } else {
+      tokens.push({ kind: 'literal', char: glob[at] as string });
+      at += 1;
+    }
+  }
+
+  return tokens;
+};
+
+/**
+ * `*` matches inside one folder, `**` across folders (`**` plus slash also matches none) and `?` one
+ * character. It walks the glob and the path once per pair of positions, so no glob can make it
+ * slow, which a regular expression built from the glob would.
+ */
 export const matchesGlob = (glob: string, path: string): boolean => {
-  const regex = glob
-    .split(/(\*\*\/|\*\*|\*|\?)/)
-    .map((part) => GLOB_TOKENS.get(part) ?? part.replace(/[.+^${}()|[\]\\]/g, '\\$&'))
-    .join('');
+  if (glob.length > MAX_GLOB_CHARS || path.length > MAX_PATH_CHARS) {
+    return false;
+  }
+  const tokens = globTokens(glob);
+  const width = path.length + 1;
+  // 0 not seen yet, 1 matches, 2 does not.
+  const seen = new Uint8Array((tokens.length + 1) * width);
 
-  return new RegExp(`^${regex}$`).test(path);
+  const matches = (at: number, from: number): boolean => {
+    const slot = at * width + from;
+    if (seen[slot] !== 0) {
+      return seen[slot] === 1;
+    }
+    const token = tokens[at];
+    const char = path[from];
+    let result: boolean;
+    if (token === undefined) {
+      result = from === path.length;
+    } else if (token.kind === 'literal') {
+      result = char === token.char && matches(at + 1, from + 1);
+    } else if (token.kind === 'one') {
+      result = char !== undefined && char !== '/' && matches(at + 1, from + 1);
+    } else if (token.kind === 'star') {
+      result =
+        matches(at + 1, from) || (char !== undefined && char !== '/' && matches(at, from + 1));
+    } else if (token.kind === 'deep') {
+      result = matches(at + 1, from) || (char !== undefined && matches(at, from + 1));
+    } else {
+      result =
+        matches(at + 1, from) ||
+        (char !== undefined &&
+          ((char === '/' && matches(at + 1, from + 1)) || matches(at, from + 1)));
+    }
+    seen[slot] = result ? 1 : 2;
+
+    return result;
+  };
+
+  return matches(0, 0);
 };
 
 /** The files among `paths` that still hold a conflict marker. */
@@ -97,6 +159,10 @@ const applyRenames = async (
     const source = join(worktree, from);
     const target = join(worktree, to);
     if (!(await exists(source))) {
+      continue;
+    }
+    if (!(await staysInside(worktree, source)) || !(await staysInside(worktree, target))) {
+      ctx.log(`rename ${from} -> ${to} ignored: it resolves outside the worktree`);
       continue;
     }
 
@@ -229,7 +295,7 @@ export const concludeMerge = async (
         commits,
       },
       files_changed: await changedFiles(ctx.exec, worktree, baseSha),
-      diff: await git(ctx.exec, worktree, 'diff', baseSha),
+      diff: await gitDiff(ctx.exec, worktree, baseSha),
     };
   } catch (error) {
     if (error instanceof CommandError) {

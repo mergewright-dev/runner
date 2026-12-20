@@ -15,19 +15,20 @@ type Executor<S extends z.ZodType> = {
 const executor = <S extends z.ZodType>(schema: S, run: Executor<S>['run']): Executor<z.ZodType> =>
   ({ schema, run }) as Executor<z.ZodType>;
 
-const executors: Record<string, Executor<z.ZodType>> = {
-  prepare: executor(prepareSchema, prepare),
-  agent: executor(agentSchema, agent),
-  checks: executor(checksSchema, checks),
-  publish: executor(publishSchema, publish),
-  sync: executor(syncSchema, sync),
-};
+/** A closed table: a type the backend sends is looked up here, never on an object that has `constructor`. */
+const executors = new Map<string, Executor<z.ZodType>>([
+  ['prepare', executor(prepareSchema, prepare)],
+  ['agent', executor(agentSchema, agent)],
+  ['checks', executor(checksSchema, checks)],
+  ['publish', executor(publishSchema, publish)],
+  ['sync', executor(syncSchema, sync)],
+]);
 
 /** Validates the payload, runs the executor of the job type and turns unexpected errors into `unknown`. */
 export const executeJob = async (job: JobEnvelope, ctx: JobContext): Promise<JobOutcome> => {
-  const selected = executors[job.type];
+  const selected = typeof job.type === 'string' ? executors.get(job.type) : undefined;
   if (!selected) {
-    ctx.log(`unknown job type "${job.type}"`);
+    ctx.log(`unknown job type "${String(job.type)}"`);
 
     return failure('invalid_output');
   }

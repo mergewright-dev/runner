@@ -1,43 +1,62 @@
-import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { holdsSecret, mask } from '../mask/mask.js';
 import { CommandError, run } from '../tools/exec.js';
-import { git, gitSucceeds } from '../tools/git.js';
+import { git, gitRemote, gitSucceeds, NETWORK_TIMEOUT_MS } from '../tools/git.js';
 import type { PublishPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
-import { requireWorktree } from './worktree.js';
+import { requireWorktree, staysInside } from './worktree.js';
 
 /** How much of the refused commit's output goes back, from its end, where the hook says why. */
 const MAX_REJECTION_CHARS = 4_000;
 
-/** The closest folder of `path` that exists, so a symlink on the way can be resolved before anything is created. */
-const existingAncestor = async (path: string): Promise<string> => {
-  let current = path;
-  while (!(await lstat(current).catch(() => null))) {
-    current = dirname(current);
+/** Biggest new file the secret scan reads; a bigger one is not source and is left to the host's own scanner. */
+const MAX_SCANNED_BYTES = 1_000_000;
+
+/** `.env` and `.env.local` hold secrets; `.env.example` and the like are the template. */
+const isEnvFile = (path: string): boolean =>
+  /^\.env(\..+)?$/.test(basename(path)) && !/\.(example|sample|dist|template)$/.test(path);
+
+/** The new files that look like they hold a secret: by their name or by a token or key inside. */
+const newFilesWithSecrets = async (ctx: JobContext, worktree: string): Promise<string[]> => {
+  const listed = await git(ctx.exec, worktree, 'ls-files', '--others', '--exclude-standard', '-z');
+  const found: string[] = [];
+  for (const path of listed.split('\0').filter((name) => name !== '')) {
+    if (isEnvFile(path)) {
+      found.push(path);
+      continue;
+    }
+    const target = join(worktree, path);
+    const info = await lstat(target).catch(() => null);
+    if (info === null || !info.isFile() || info.size > MAX_SCANNED_BYTES) {
+      continue;
+    }
+    const content = await readFile(target).catch(() => null);
+    if (content !== null && !content.includes(0) && holdsSecret(content.toString('utf8'))) {
+      found.push(path);
+    }
   }
 
-  return current;
-};
-
-/** Whether `target`, with every symlink on its way resolved, still lies inside the worktree. */
-const staysInside = async (worktree: string, target: string): Promise<boolean> => {
-  const root = await realpath(worktree);
-  const ancestor = await realpath(await existingAncestor(dirname(target)));
-  const out = relative(root, ancestor);
-  if (out.startsWith('..') || isAbsolute(out)) {
-    return false;
-  }
-  // A symlink as the file itself would be followed by the write.
-  const leaf = await lstat(target).catch(() => null);
-
-  return leaf === null || !leaf.isSymbolicLink();
+  return found;
 };
 
 export const publish = async (payload: PublishPayload, ctx: JobContext): Promise<JobOutcome> => {
   const worktree = requireWorktree(payload.execution_id, ctx);
-  const gh = (...args: string[]) => run(ctx.exec, 'gh', args, { cwd: worktree });
+  const gh = (...args: string[]) =>
+    run(ctx.exec, 'gh', args, { cwd: worktree, timeoutMs: NETWORK_TIMEOUT_MS, signal: ctx.signal });
 
   try {
+    const branch = await git(ctx.exec, worktree, 'rev-parse', '--abbrev-ref', 'HEAD');
+    if (branch === 'HEAD' || branch === payload.base_branch) {
+      ctx.log(
+        `refusing to publish: the worktree is on ${branch === 'HEAD' ? 'a detached HEAD' : branch}`,
+      );
+
+      return failure('invalid_output', {
+        message: `the worktree is on ${branch === 'HEAD' ? 'a detached HEAD' : `the base branch ${branch}`}`,
+      });
+    }
+
     for (const [path, content] of Object.entries(payload.files ?? {})) {
       const target = join(worktree, path);
       if (!(await staysInside(worktree, target))) {
@@ -50,6 +69,14 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
       ctx.log(`wrote ${path}`);
     }
 
+    const leaking = await newFilesWithSecrets(ctx, worktree);
+    if (leaking.length > 0) {
+      const message = `refusing to commit: ${leaking.join(', ')} look(s) like holding a secret`;
+      ctx.log(message);
+
+      return failure('invalid_output', { message });
+    }
+
     await git(ctx.exec, worktree, 'add', '--all');
     if (!(await gitSucceeds(ctx.exec, worktree, 'diff', '--cached', '--quiet'))) {
       ctx.log('committing changes');
@@ -58,13 +85,23 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
       if (commit.exitCode !== 0) {
         ctx.log(`commit refused: ${commit.output}`);
 
-        return failure('commit_rejected', { message: commit.output.slice(-MAX_REJECTION_CHARS) });
+        return failure('commit_rejected', {
+          message: mask(commit.output).slice(-MAX_REJECTION_CHARS),
+        });
       }
     }
 
-    const branch = await git(ctx.exec, worktree, 'rev-parse', '--abbrev-ref', 'HEAD');
     ctx.log(`pushing ${branch}`);
-    await git(ctx.exec, worktree, 'push', '--set-upstream', '--', 'origin', branch);
+    await gitRemote(
+      ctx.exec,
+      worktree,
+      ctx.signal,
+      'push',
+      '--set-upstream',
+      '--',
+      'origin',
+      branch,
+    );
 
     const existing = await gh(
       'pr',

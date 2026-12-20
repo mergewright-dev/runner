@@ -2,31 +2,28 @@ import { randomUUID } from 'node:crypto';
 import { createApi, UnauthorizedError } from '../api/client.js';
 import { readConfig } from '../config/config.js';
 import { createPaths, type Paths } from '../config/paths.js';
+import { registerSecret } from '../mask/mask.js';
 import { runClaude } from '../tools/claude.js';
-import { exec } from '../tools/exec.js';
+import { exec, killActiveGroups } from '../tools/exec.js';
 import { cleanWorktrees } from '../worker/cleanup.js';
 import { acquireLock } from '../worker/lock.js';
 import { runLoop } from '../worker/loop.js';
 import { sleep } from '../worker/retry.js';
+import { handleStopSignals } from '../worker/signals.js';
 import { createUsageTracker } from '../worker/usage.js';
 import { version } from './version.js';
 
 export const start = async (paths: Paths): Promise<void> => {
   const config = await readConfig(paths.config);
+  registerSecret(config.token);
   const releaseLock = await acquireLock(paths.lock);
   const stop = new AbortController();
   const kill = new AbortController();
   const usage = createUsageTracker(runClaude);
 
-  process.on('SIGINT', () => {
-    if (stop.signal.aborted) {
-      console.log('\nkilling the current job');
-      kill.abort();
-      return;
-    }
-    console.log('\nfinishing the current job, then stopping (Ctrl+C again to kill it)');
-    stop.abort();
-  });
+  handleStopSignals(process, stop, kill, console.log);
+  // Whatever way the process ends, no job process is left behind writing to a worktree.
+  process.once('exit', () => killActiveGroups('SIGKILL'));
 
   const api = createApi(config, fetch, randomUUID());
   const backendPaths = createPaths(paths.home, config.url);

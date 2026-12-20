@@ -1,4 +1,5 @@
-import { changedFiles, git, gitFull, gitSucceeds } from '../tools/git.js';
+import { AGENT_TOOLS } from '../tools/claude.js';
+import { changedFiles, git, gitDiff, gitSucceeds } from '../tools/git.js';
 import type { AgentPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
 import { requireWorktree } from './worktree.js';
@@ -32,6 +33,14 @@ export const parseAgentJson = (text: string): Record<string, unknown> | null => 
 };
 
 export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<JobOutcome> => {
+  const refused = payload.tools.filter((tool) => !AGENT_TOOLS.includes(tool));
+  if (refused.length > 0) {
+    const message = `the runner does not give the agent the tool(s) ${refused.join(', ')}; it allows only ${AGENT_TOOLS.join(', ')}`;
+    ctx.log(message);
+
+    return failure('invalid_output', { message });
+  }
+
   const worktree = requireWorktree(payload.execution_id, ctx);
   const base = payload.base_ref ?? 'HEAD';
 
@@ -92,7 +101,7 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     ok: true,
     output,
     files_changed: await changedFiles(ctx.exec, worktree, base),
-    diff: await gitFull(ctx.exec, worktree, 'diff', base),
+    diff: await gitDiff(ctx.exec, worktree, base),
     ...tokens,
   };
 };
