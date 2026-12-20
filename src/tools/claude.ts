@@ -1,4 +1,6 @@
-import { basename, isAbsolute, relative } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import { execa } from 'execa';
 import { mask } from '../mask/mask.js';
 import { killGroup, tail, waitGroupExit } from './exec.js';
@@ -315,23 +317,83 @@ export class ClaudeStream {
   }
 }
 
-export const claudeArgs = (request: Pick<ClaudeRequest, 'tools' | 'model'>): string[] => [
-  '--print',
-  '--output-format',
-  'stream-json',
-  '--verbose',
-  '--setting-sources',
-  'user',
-  '--disable-slash-commands',
-  '--strict-mcp-config',
-  '--permission-mode',
-  'dontAsk',
-  '--tools',
-  request.tools.join(','),
-  '--allowed-tools',
-  request.tools.join(','),
-  ...(request.model ? ['--model', request.model] : []),
-];
+/** Folders that hold credentials; the agent never reads or writes them, whatever else is allowed. */
+const SECRET_DIRS = ['.ssh', '.aws', '.mergewright', '.config', '.gnupg'];
+
+/** A path rule anchored at the filesystem root (`//`), which is how Claude Code spells an absolute path. */
+const absolute = (path: string, suffix = '/**') => `/${path}${suffix}`;
+
+const realPath = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
+
+/**
+ * Scopes the file tools to the worktree: Edit covers Write too, and Read, Grep and Glob each get the
+ * same folder. A tool this does not know keeps its bare name. The secret folders are denied on top.
+ */
+export const claudeScope = (
+  tools: string[],
+  cwd: string,
+  home = homedir(),
+): { allowed: string[]; denied: string[] } => {
+  const roots = [...new Set([cwd, realPath(cwd)])];
+  const scoped = (tool: string) => roots.map((root) => `${tool}(${absolute(root)})`);
+  const allowed = new Set<string>();
+
+  for (const tool of tools) {
+    if (tool === 'Write' || tool === 'Edit') {
+      for (const rule of scoped('Edit')) {
+        allowed.add(rule);
+      }
+    } else if (tool === 'Read' || tool === 'Grep' || tool === 'Glob') {
+      for (const rule of scoped(tool)) {
+        allowed.add(rule);
+      }
+    } else {
+      allowed.add(tool);
+    }
+  }
+
+  const homes = [...new Set([home, realPath(home)])];
+  const denied = homes.flatMap((root) =>
+    SECRET_DIRS.flatMap((dir) =>
+      ['Read', 'Edit', 'Grep', 'Glob'].map((tool) => `${tool}(${absolute(join(root, dir))})`),
+    ),
+  );
+
+  return { allowed: [...allowed], denied };
+};
+
+export const claudeArgs = (
+  request: Pick<ClaudeRequest, 'tools' | 'model' | 'cwd'>,
+  home?: string,
+): string[] => {
+  const { allowed, denied } = claudeScope(request.tools, request.cwd, home);
+
+  return [
+    '--print',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--setting-sources',
+    'user',
+    '--disable-slash-commands',
+    '--strict-mcp-config',
+    '--permission-mode',
+    'dontAsk',
+    '--tools',
+    request.tools.join(','),
+    '--allowed-tools',
+    allowed.join(','),
+    '--disallowed-tools',
+    denied.join(','),
+    ...(request.model ? ['--model', request.model] : []),
+  ];
+};
 
 export const runClaude: RunClaude = async (request) => {
   const stream = new ClaudeStream(request.cwd);

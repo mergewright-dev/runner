@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { CommandError, run } from '../tools/exec.js';
 import { git, gitSucceeds } from '../tools/git.js';
 import type { PublishPayload } from './schemas.js';
@@ -9,6 +9,30 @@ import { requireWorktree } from './worktree.js';
 /** How much of the refused commit's output goes back, from its end, where the hook says why. */
 const MAX_REJECTION_CHARS = 4_000;
 
+/** The closest folder of `path` that exists, so a symlink on the way can be resolved before anything is created. */
+const existingAncestor = async (path: string): Promise<string> => {
+  let current = path;
+  while (!(await lstat(current).catch(() => null))) {
+    current = dirname(current);
+  }
+
+  return current;
+};
+
+/** Whether `target`, with every symlink on its way resolved, still lies inside the worktree. */
+const staysInside = async (worktree: string, target: string): Promise<boolean> => {
+  const root = await realpath(worktree);
+  const ancestor = await realpath(await existingAncestor(dirname(target)));
+  const out = relative(root, ancestor);
+  if (out.startsWith('..') || isAbsolute(out)) {
+    return false;
+  }
+  // A symlink as the file itself would be followed by the write.
+  const leaf = await lstat(target).catch(() => null);
+
+  return leaf === null || !leaf.isSymbolicLink();
+};
+
 export const publish = async (payload: PublishPayload, ctx: JobContext): Promise<JobOutcome> => {
   const worktree = requireWorktree(payload.execution_id, ctx);
   const gh = (...args: string[]) => run(ctx.exec, 'gh', args, { cwd: worktree });
@@ -16,6 +40,11 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
   try {
     for (const [path, content] of Object.entries(payload.files ?? {})) {
       const target = join(worktree, path);
+      if (!(await staysInside(worktree, target))) {
+        ctx.log(`refusing to write ${path}: it resolves outside the worktree`);
+
+        return failure('invalid_output', { message: `${path} resolves outside the worktree` });
+      }
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, content);
       ctx.log(`wrote ${path}`);
@@ -35,7 +64,7 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
 
     const branch = await git(ctx.exec, worktree, 'rev-parse', '--abbrev-ref', 'HEAD');
     ctx.log(`pushing ${branch}`);
-    await git(ctx.exec, worktree, 'push', '--set-upstream', 'origin', branch);
+    await git(ctx.exec, worktree, 'push', '--set-upstream', '--', 'origin', branch);
 
     const existing = await gh(
       'pr',

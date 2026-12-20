@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ClaudeStream, claudeArgs } from '../src/tools/claude.js';
+import { ClaudeStream, claudeArgs, claudeScope } from '../src/tools/claude.js';
 
 const assistant = (id: string, usage: object, content: object[] = []) =>
   JSON.stringify({ type: 'assistant', message: { id, usage, content } });
@@ -320,16 +320,48 @@ describe('ClaudeStream', () => {
 });
 
 describe('claudeArgs', () => {
+  const home = '/home/dev';
+  const cwd = '/home/dev/.mergewright/worktrees/abc/7';
+
   it('loads nothing from the target repository and allows only the given tools', () => {
-    const args = claudeArgs({ tools: ['Read', 'Edit'], model: 'sonnet' });
+    const args = claudeArgs({ tools: ['Read', 'Edit'], model: 'sonnet', cwd }, home);
 
     expect(args).toEqual(
       expect.arrayContaining(['--print', '--disable-slash-commands', '--strict-mcp-config']),
     );
     expect(args.join(' ')).toContain('--setting-sources user');
     expect(args.join(' ')).toContain('--permission-mode dontAsk');
-    expect(args.join(' ')).toContain('--allowed-tools Read,Edit');
     expect(args.join(' ')).toContain('--tools Read,Edit');
     expect(args.join(' ')).toContain('--model sonnet');
+  });
+
+  it('scopes the file tools to the worktree, with Write covered by Edit', () => {
+    const args = claudeArgs({ tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'], cwd }, home);
+    const allowed = args[args.indexOf('--allowed-tools') + 1]?.split(',');
+
+    expect(allowed).toEqual([
+      `Read(/${cwd}/**)`,
+      `Grep(/${cwd}/**)`,
+      `Glob(/${cwd}/**)`,
+      `Edit(/${cwd}/**)`,
+    ]);
+    expect(allowed).not.toContain('Read');
+    expect(allowed).not.toContain('Write');
+  });
+
+  it('denies the credential folders of the home', () => {
+    const args = claudeArgs({ tools: ['Read', 'Edit'], cwd }, home);
+    const denied = args[args.indexOf('--disallowed-tools') + 1]?.split(',') ?? [];
+
+    for (const dir of ['.ssh', '.aws', '.mergewright', '.config', '.gnupg']) {
+      expect(denied).toContain(`Read(//home/dev/${dir}/**)`);
+      expect(denied).toContain(`Edit(//home/dev/${dir}/**)`);
+    }
+  });
+});
+
+describe('claudeScope', () => {
+  it('keeps a tool it does not know by its bare name', () => {
+    expect(claudeScope(['WebFetch'], '/w', '/h').allowed).toEqual(['WebFetch']);
   });
 });

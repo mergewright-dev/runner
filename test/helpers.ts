@@ -1,6 +1,6 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createPaths } from '../src/config/paths.js';
 import type { JobContext } from '../src/jobs/types.js';
 import type { RunClaude } from '../src/tools/claude.js';
@@ -69,3 +69,25 @@ export const configureIdentity = async (cwd: string): Promise<void> => {
 };
 
 export { gitIn };
+
+let rewrites = 0;
+const urls = new Map<string, string>();
+
+/**
+ * The runner only clones https or ssh URLs, so a test origin on disk is reached through an
+ * `insteadOf` rewrite of a fake https URL, set for every git process of the test run.
+ */
+export const originUrl = (origin: string): string => {
+  const known = urls.get(origin);
+  if (known) {
+    return known;
+  }
+  const url = `https://git.test/${basename(origin)}-${rewrites}.git`;
+  process.env[`GIT_CONFIG_KEY_${rewrites}`] = `url.${origin}.insteadOf`;
+  process.env[`GIT_CONFIG_VALUE_${rewrites}`] = url;
+  urls.set(origin, url);
+  rewrites += 1;
+  process.env.GIT_CONFIG_COUNT = String(rewrites);
+
+  return url;
+};

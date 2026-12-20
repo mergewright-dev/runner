@@ -8,7 +8,7 @@ import { executeJob } from '../src/jobs/execute.js';
 import type { JobContext } from '../src/jobs/types.js';
 import { exec } from '../src/tools/exec.js';
 import { cleanWorktrees, MAX_CLEANUP_IDS } from '../src/worker/cleanup.js';
-import { createContext, createOrigin, gitIn, tempDir } from './helpers.js';
+import { createContext, createOrigin, gitIn, originUrl, tempDir } from './helpers.js';
 
 /** Runs a real `prepare` job, which clones the origin and creates the worktree of the execution. */
 const prepareWorktree = async (
@@ -23,7 +23,7 @@ const prepareWorktree = async (
       step: 'prepare',
       payload: {
         execution_id: executionId,
-        repo_url: origin,
+        repo_url: originUrl(origin),
         base_branch: 'main',
         branch: `mergewright/task-${executionId}`,
       },
@@ -59,7 +59,12 @@ describe('cleanWorktrees', () => {
 
     expect(existsSync(released)).toBe(false);
     expect(existsSync(kept)).toBe(true);
-    const listed = await gitIn(ctx.paths.repo(origin), 'worktree', 'list', '--porcelain');
+    const listed = await gitIn(
+      ctx.paths.repo(originUrl(origin)),
+      'worktree',
+      'list',
+      '--porcelain',
+    );
     expect(listed).not.toContain(released);
     expect(listed).toContain(kept);
     expect(lines).toEqual([

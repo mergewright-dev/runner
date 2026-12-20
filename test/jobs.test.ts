@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createPaths } from '../src/config/paths.js';
@@ -12,6 +12,7 @@ import {
   createContext,
   createOrigin,
   gitIn,
+  originUrl,
   tempDir,
   withFakeGh,
 } from './helpers.js';
@@ -24,7 +25,7 @@ const prepared = async (overrides = {}) => {
   const outcome = await executeJob(
     job('prepare', {
       execution_id: 7,
-      repo_url: origin,
+      repo_url: originUrl(origin),
       base_branch: 'main',
       branch: 'mergewright/task-1',
     }),
@@ -119,7 +120,7 @@ describe('prepare', () => {
     const again = await executeJob(
       job('prepare', {
         execution_id: 7,
-        repo_url: origin,
+        repo_url: originUrl(origin),
         base_branch: 'main',
         branch: 'mergewright/task-1',
       }),
@@ -129,7 +130,7 @@ describe('prepare', () => {
     const fresh = await executeJob(
       job('prepare', {
         execution_id: 8,
-        repo_url: origin,
+        repo_url: originUrl(origin),
         base_branch: 'main',
         branch: 'mergewright/task-1',
       }),
@@ -149,7 +150,7 @@ describe('prepare with a stale worktree', () => {
     const outcome = await executeJob(
       job('prepare', {
         execution_id: 7,
-        repo_url: origin,
+        repo_url: originUrl(origin),
         base_branch: 'main',
         branch: 'mergewright/task-2',
       }),
@@ -170,7 +171,7 @@ describe('prepare with a stale worktree', () => {
     const outcome = await executeJob(
       job('prepare', {
         execution_id: 9,
-        repo_url: origin,
+        repo_url: originUrl(origin),
         base_branch: 'main',
         branch: 'mergewright/task-1',
       }),
@@ -207,7 +208,7 @@ describe('prepare with a stale worktree', () => {
     const outcome = await executeJob(
       job('prepare', {
         execution_id: 7,
-        repo_url: origin,
+        repo_url: originUrl(origin),
         base_branch: 'main',
         branch: 'mergewright/task-1',
       }),
@@ -233,7 +234,7 @@ describe('prepare with a stale worktree', () => {
     const outcome = await executeJob(
       job('prepare', {
         execution_id: 7,
-        repo_url: origin,
+        repo_url: originUrl(origin),
         base_branch: 'main',
         branch: 'mergewright/task-1',
       }),
@@ -677,6 +678,22 @@ describe('publish', () => {
       ok: false,
       error_reason: 'invalid_output',
     });
+  });
+
+  it('refuses to write through a symlink that points outside the worktree', async () => {
+    const { ctx, worktree } = await prepared({
+      exec: withFakeGh(() => ({ exitCode: 0, output: '' })),
+    });
+    const outside = await tempDir('mergewright-outside-');
+    await symlink(outside, join(worktree, 'link'));
+    await symlink(join(outside, 'target.md'), join(worktree, 'file-link.md'));
+
+    for (const path of ['link/stolen.md', 'link/new/stolen.md', 'file-link.md']) {
+      const outcome = await executeJob(job('publish', { ...payload, files: { [path]: 'x' } }), ctx);
+
+      expect(outcome).toMatchObject({ ok: false, error_reason: 'invalid_output' });
+    }
+    expect(await readdir(outside)).toEqual([]);
   });
 
   it('reports a commit refused by a hook as commit_rejected, without pushing', async () => {

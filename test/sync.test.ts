@@ -5,7 +5,14 @@ import { describe, expect, it } from 'vitest';
 import { matchesGlob } from '../src/jobs/conclude.js';
 import { executeJob } from '../src/jobs/execute.js';
 import type { RunClaude } from '../src/tools/claude.js';
-import { configureIdentity, createContext, createOrigin, gitIn, tempDir } from './helpers.js';
+import {
+  configureIdentity,
+  createContext,
+  createOrigin,
+  gitIn,
+  originUrl,
+  tempDir,
+} from './helpers.js';
 
 type Context = Awaited<ReturnType<typeof createContext>>;
 
@@ -23,7 +30,7 @@ const setup = async () => {
   await executeJob(
     job('prepare', {
       execution_id: 7,
-      repo_url: origin,
+      repo_url: originUrl(origin),
       base_branch: 'main',
       branch: 'mergewright/task-1',
     }),

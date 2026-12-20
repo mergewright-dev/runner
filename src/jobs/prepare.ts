@@ -12,11 +12,11 @@ export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise
 
   if (existsSync(repo)) {
     ctx.log(`fetching ${payload.repo_url}`);
-    await git(ctx.exec, repo, 'fetch', '--prune', 'origin');
+    await git(ctx.exec, repo, 'fetch', '--prune', '--', 'origin');
   } else {
     ctx.log(`cloning ${payload.repo_url}`);
     await mkdir(dirname(repo), { recursive: true });
-    await git(ctx.exec, dirname(repo), 'clone', '--no-checkout', payload.repo_url, repo);
+    await git(ctx.exec, dirname(repo), 'clone', '--no-checkout', '--', payload.repo_url, repo);
   }
 
   if (
@@ -50,7 +50,7 @@ export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise
       : `origin/${payload.base_branch}`;
     ctx.log(`creating worktree on ${payload.branch} from ${start}`);
     await mkdir(dirname(worktree), { recursive: true });
-    await git(ctx.exec, repo, 'worktree', 'add', '-B', payload.branch, worktree, start);
+    await git(ctx.exec, repo, 'worktree', 'add', '-B', payload.branch, '--', worktree, start);
   }
 
   return {

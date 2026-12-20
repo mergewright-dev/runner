@@ -11,14 +11,36 @@ const relativePath = z
     'path must stay inside the worktree',
   );
 
-const branchName = z
+/** A branch or ref name: never starts with `-` (git would read an option), never has `..` or control characters. */
+const refName = z
   .string()
   .min(1)
-  .regex(/^[\w./-]+$/, 'invalid branch name');
+  .regex(/^[\w][\w./-]*$/, 'invalid ref name')
+  .refine((name) => !name.includes('..'), 'invalid ref name');
+
+const branchName = refName;
+
+const isControl = (char: string): boolean => {
+  const code = char.charCodeAt(0);
+
+  return code < 32 || code === 127;
+};
+
+/** `https://host/path` or `git@host:owner/repo(.git)`: no `ext::`, no `file:`, no option-looking value. */
+export const repoUrl = z
+  .string()
+  .min(1)
+  .refine((value) => {
+    if (/^https:\/\/\S+$/.test(value)) {
+      return URL.canParse(value) && ![...value].some(isControl);
+    }
+
+    return /^git@\w[\w.-]*:\w[\w.-]*(\/\w[\w.-]*)+$/.test(value) && !value.includes('..');
+  }, 'repo_url must be https://... or git@host:owner/repo');
 
 export const prepareSchema = z.object({
   ...base,
-  repo_url: z.string().min(1),
+  repo_url: repoUrl,
   base_branch: branchName,
   branch: branchName,
 });
@@ -28,7 +50,7 @@ export const agentSchema = z.object({
   prompt: z.string().min(1),
   tools: z.array(z.string().min(1)).min(1),
   max_tokens: z.number().int().positive(),
-  base_ref: z.string().min(1).optional(),
+  base_ref: refName.optional(),
   model: z.string().min(1).optional(),
 });
 
@@ -37,7 +59,7 @@ export const checksSchema = z.object({
   commands: z.array(z.string().min(1)),
   /** Run before `commands`; what they change is reported against `base_ref`, or `HEAD`. */
   format_commands: z.array(z.string().min(1)).default([]),
-  base_ref: z.string().min(1).optional(),
+  base_ref: refName.optional(),
   timeout_s: z.number().int().positive().default(900),
 });
 

@@ -80,7 +80,7 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
     }
 
     ctx.log(`fetching ${base}`);
-    await git(ctx.exec, worktree, 'fetch', '--prune', 'origin');
+    await git(ctx.exec, worktree, 'fetch', '--prune', '--', 'origin');
 
     const baseSha = await git(ctx.exec, worktree, 'rev-parse', base);
     const branchHead = await git(ctx.exec, worktree, 'rev-parse', 'HEAD');
