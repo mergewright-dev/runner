@@ -57,6 +57,8 @@ export const agentSchema = z.object({
   max_tokens: z.number().int().positive(),
   base_ref: refName.optional(),
   model: z.string().min(1).optional(),
+  /** Globs, relative to the repository, of the files the agent may change; anything else is denied. Absent: no list to apply. */
+  allow: z.array(z.string().min(1)).optional(),
 });
 
 export const checksSchema = z.object({

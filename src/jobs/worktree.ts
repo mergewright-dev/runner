@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { git, gitSucceeds } from '../tools/git.js';
 import type { JobContext } from './types.js';
 
@@ -39,6 +39,31 @@ export const staysInside = async (worktree: string, target: string): Promise<boo
   const leaf = await lstat(target).catch(() => null);
 
   return leaf === null || !leaf.isSymbolicLink();
+};
+
+/**
+ * Whether `path` (relative to the worktree) leaves it or enters the git folder: a `..` on the way, an
+ * absolute path, `.git`, or a symlink, on the path or as the file itself, that points outside.
+ * A file that no longer exists is judged by the closest folder that does.
+ */
+export const breaksFloor = async (worktree: string, path: string): Promise<boolean> => {
+  const parts = path.split(/[\\/]/);
+  if (isAbsolute(path) || parts.includes('..') || parts[0] === '.git') {
+    return true;
+  }
+  const root = await realpath(worktree);
+  const target = join(worktree, path);
+  const leaf = await lstat(target).catch(() => null);
+  const real = await realpath(
+    leaf === null ? await existingAncestor(dirname(target)) : target,
+  ).catch(() => null);
+  if (real === null) {
+    // A symlink that points nowhere: where it points is not the repository either.
+    return true;
+  }
+  const out = relative(root, real);
+
+  return out.startsWith('..') || isAbsolute(out) || out.split(sep)[0] === '.git';
 };
 
 const realPathOf = (path: string): Promise<string | null> => realpath(path).catch(() => null);

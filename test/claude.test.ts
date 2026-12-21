@@ -349,6 +349,35 @@ describe('claudeArgs', () => {
     expect(allowed).not.toContain('Write');
   });
 
+  it('scopes Edit to the globs of the list, anchored at the worktree', () => {
+    const args = claudeArgs(
+      { tools: ['Read', 'Edit', 'Write'], cwd, allow: ['src/**', '*.md'] },
+      home,
+    );
+    const allowed = args[args.indexOf('--allowed-tools') + 1]?.split(',');
+
+    expect(allowed).toEqual([`Read(/${cwd}/**)`, `Edit(/${cwd}/src/**)`, `Edit(/${cwd}/*.md)`]);
+  });
+
+  it('allows no edit at all for an empty list', () => {
+    const args = claudeArgs({ tools: ['Read', 'Edit'], cwd, allow: [] }, home);
+    const allowed = args[args.indexOf('--allowed-tools') + 1]?.split(',');
+
+    expect(allowed).toEqual([`Read(/${cwd}/**)`]);
+  });
+
+  it('denies the git folder to every file tool, with or without a list', () => {
+    for (const allow of [undefined, ['**']]) {
+      const args = claudeArgs({ tools: ['Read', 'Edit'], cwd, allow }, home);
+      const denied = args[args.indexOf('--disallowed-tools') + 1]?.split(',') ?? [];
+
+      for (const tool of ['Read', 'Edit', 'Grep', 'Glob']) {
+        expect(denied).toContain(`${tool}(/${cwd}/.git)`);
+        expect(denied).toContain(`${tool}(/${cwd}/.git/**)`);
+      }
+    }
+  });
+
   it('denies the credential folders of the home', () => {
     const args = claudeArgs({ tools: ['Read', 'Edit'], cwd }, home);
     const denied = args[args.indexOf('--disallowed-tools') + 1]?.split(',') ?? [];

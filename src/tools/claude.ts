@@ -11,6 +11,8 @@ export type ClaudeRequest = {
   tools: string[];
   maxTokens: number;
   model?: string;
+  /** Globs, relative to the worktree, of the files the agent may change. Absent: any file of the worktree. */
+  allow?: string[];
   signal: AbortSignal;
   onLine: (line: string) => void;
   /** Wall-clock ceiling of the run; defaults to `agentTimeoutMs()`. */
@@ -367,6 +369,9 @@ const SECRET_FILES = [
   '.zsh_history',
 ];
 
+/** What the agent never touches, whatever the list says: the git folder, or the `.git` file of a worktree. */
+const GIT_PATHS = ['.git', '.git/**'];
+
 /** A path rule anchored at the filesystem root (`//`), which is how Claude Code spells an absolute path. */
 const absolute = (path: string, suffix = '/**') => `/${path}${suffix}`;
 
@@ -386,6 +391,7 @@ export const claudeScope = (
   tools: string[],
   cwd: string,
   home = homedir(),
+  allow?: string[],
 ): { allowed: string[]; denied: string[] } => {
   const roots = [...new Set([cwd, realPath(cwd)])];
   const scoped = (tool: string) => roots.map((root) => `${tool}(${absolute(root)})`);
@@ -393,7 +399,12 @@ export const claudeScope = (
 
   for (const tool of tools) {
     if (tool === 'Write' || tool === 'Edit') {
-      for (const rule of scoped('Edit')) {
+      // With a list, the agent edits only what it covers: the rule of each glob, anchored at the worktree.
+      const rules =
+        allow === undefined
+          ? scoped('Edit')
+          : roots.flatMap((root) => allow.map((glob) => `Edit(${absolute(root, `/${glob}`)})`));
+      for (const rule of rules) {
         allowed.add(rule);
       }
     } else if (tool === 'Read' || tool === 'Grep' || tool === 'Glob') {
@@ -416,14 +427,21 @@ export const claudeScope = (
     ),
   ]);
 
-  return { allowed: [...allowed], denied };
+  // The floor: the git folder, for every file tool, with or without a list.
+  const gitDenied = roots.flatMap((root) =>
+    ['Read', 'Edit', 'Grep', 'Glob'].flatMap((tool) =>
+      GIT_PATHS.map((path) => `${tool}(${absolute(root, `/${path}`)})`),
+    ),
+  );
+
+  return { allowed: [...allowed], denied: [...denied, ...gitDenied] };
 };
 
 export const claudeArgs = (
-  request: Pick<ClaudeRequest, 'tools' | 'model' | 'cwd'>,
+  request: Pick<ClaudeRequest, 'tools' | 'model' | 'cwd' | 'allow'>,
   home?: string,
 ): string[] => {
-  const { allowed, denied } = claudeScope(request.tools, request.cwd, home);
+  const { allowed, denied } = claudeScope(request.tools, request.cwd, home, request.allow);
 
   return [
     '--print',

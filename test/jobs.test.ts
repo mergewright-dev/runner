@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createPaths } from '../src/config/paths.js';
 import { parseAgentJson } from '../src/jobs/agent.js';
@@ -728,6 +728,146 @@ describe('agent', () => {
     );
 
     expect(outcome.files_changed).toEqual(['new.txt']);
+  });
+
+  describe('what the agent may change', () => {
+    const writing =
+      (files: Record<string, string>): RunClaude =>
+      async (request) => {
+        for (const [path, content] of Object.entries(files)) {
+          await mkdir(dirname(join(request.cwd, path)), { recursive: true });
+          await writeFile(join(request.cwd, path), content);
+        }
+
+        return {
+          status: 'completed',
+          text: '{}',
+          tokens: { in: 1, cacheWrite: 0, cacheRead: 0, out: 1 },
+        };
+      };
+    const run = (allow?: string[]) =>
+      job('agent', {
+        execution_id: 7,
+        prompt: 'x',
+        tools: ['Edit'],
+        max_tokens: 1000,
+        ...(allow === undefined ? {} : { allow }),
+      });
+
+    it('hands the list to Claude Code', async () => {
+      let seen: string[] | undefined;
+      const spy: RunClaude = async (request) => {
+        seen = request.allow;
+
+        return {
+          status: 'completed',
+          text: '{}',
+          tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+        };
+      };
+      const { ctx } = await prepared({ runClaude: spy });
+
+      await executeJob(run(['src/**']), ctx);
+
+      expect(seen).toEqual(['src/**']);
+    });
+
+    it('accepts changes covered by the list', async () => {
+      const { ctx } = await prepared({
+        runClaude: writing({ 'src/a.ts': 'a', 'docs/x/b.md': 'b' }),
+      });
+
+      const outcome = await executeJob(run(['src/**', 'docs/**/*.md']), ctx);
+
+      expect(outcome.ok).toBe(true);
+      expect(outcome.files_changed).toEqual(['docs/x/b.md', 'src/a.ts']);
+    });
+
+    it('fails as scope_violation, with the paths, when a change is outside the list', async () => {
+      const { ctx } = await prepared({
+        runClaude: writing({ 'src/a.ts': 'a', 'package.json': '{}', 'src/deep/b.ts': 'b' }),
+      });
+
+      const outcome = await executeJob(run(['src/*.ts']), ctx);
+
+      expect(outcome).toMatchObject({
+        ok: false,
+        error_reason: 'scope_violation',
+        output: { paths: ['package.json', 'src/deep/b.ts'] },
+        tokens_in: 1,
+      });
+      expect(ctx.lines.join('\n')).toContain('package.json');
+    });
+
+    it('denies everything when the list is empty', async () => {
+      const { ctx } = await prepared({ runClaude: writing({ 'src/a.ts': 'a' }) });
+
+      expect(await executeJob(run([]), ctx)).toMatchObject({
+        ok: false,
+        error_reason: 'scope_violation',
+        output: { paths: ['src/a.ts'] },
+      });
+    });
+
+    it('leaves the list out of it when the job has none', async () => {
+      const { ctx } = await prepared({ runClaude: writing({ 'anything.txt': 'a' }) });
+
+      expect((await executeJob(run(), ctx)).ok).toBe(true);
+    });
+
+    it('refuses a symlink that leaves the repository even when the list covers it', async () => {
+      const outside = await tempDir();
+      const linking: RunClaude = async (request) => {
+        await symlink(outside, join(request.cwd, 'src-link'));
+
+        return {
+          status: 'completed',
+          text: '{}',
+          tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+        };
+      };
+      const { ctx } = await prepared({ runClaude: linking });
+
+      expect(await executeJob(run(['**']), ctx)).toMatchObject({
+        ok: false,
+        error_reason: 'scope_violation',
+        output: { paths: ['src-link'] },
+      });
+    });
+
+    it('keeps the floor without a list: a symlink that leaves the repository still fails', async () => {
+      const outside = await tempDir();
+      const linking: RunClaude = async (request) => {
+        await symlink(outside, join(request.cwd, 'link'));
+
+        return {
+          status: 'completed',
+          text: '{}',
+          tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+        };
+      };
+      const { ctx } = await prepared({ runClaude: linking });
+
+      expect(await executeJob(run(), ctx)).toMatchObject({
+        ok: false,
+        error_reason: 'scope_violation',
+      });
+    });
+
+    it('accepts a symlink that stays inside the repository', async () => {
+      const linking: RunClaude = async (request) => {
+        await symlink('README.md', join(request.cwd, 'readme-link'));
+
+        return {
+          status: 'completed',
+          text: '{}',
+          tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+        };
+      };
+      const { ctx } = await prepared({ runClaude: linking });
+
+      expect((await executeJob(run(['*-link']), ctx)).ok).toBe(true);
+    });
   });
 
   it('fails as invalid_output when the agent does not end with JSON', async () => {

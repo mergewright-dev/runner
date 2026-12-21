@@ -1,8 +1,9 @@
 import { AGENT_TOOLS } from '../tools/claude.js';
 import { changedFiles, git, gitDiff, gitSucceeds } from '../tools/git.js';
+import { matchesGlob } from './conclude.js';
 import type { AgentPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
-import { requireWorktree } from './worktree.js';
+import { breaksFloor, requireWorktree } from './worktree.js';
 
 const asObject = (candidate: string): Record<string, unknown> | null => {
   try {
@@ -56,6 +57,7 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     tools: payload.tools,
     maxTokens: payload.max_tokens,
     model: payload.model,
+    allow: payload.allow,
     signal: ctx.signal,
     onLine: ctx.log,
   });
@@ -97,10 +99,33 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     await git(ctx.exec, worktree, 'add', '--intent-to-add', '--all');
   }
 
+  const filesChanged = await changedFiles(ctx.exec, worktree, base);
+  // The floor (outside the repository, symlinks that leave it, .git) holds with or without a list; the list uses the same globs as the backend.
+  const outside: string[] = [];
+  for (const path of filesChanged) {
+    if (
+      (await breaksFloor(worktree, path)) ||
+      (payload.allow !== undefined && !payload.allow.some((glob) => matchesGlob(glob, path)))
+    ) {
+      outside.push(path);
+    }
+  }
+  if (outside.length > 0) {
+    ctx.log(`the agent changed files outside what it may change: ${outside.join(', ')}`);
+
+    return {
+      ok: false,
+      error_reason: 'scope_violation',
+      output: { paths: outside },
+      files_changed: filesChanged,
+      ...tokens,
+    };
+  }
+
   return {
     ok: true,
     output,
-    files_changed: await changedFiles(ctx.exec, worktree, base),
+    files_changed: filesChanged,
     diff: await gitDiff(ctx.exec, worktree, base),
     ...tokens,
   };
