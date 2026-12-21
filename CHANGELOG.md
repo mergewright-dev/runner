@@ -1,5 +1,13 @@
 # @mergewright-dev/runner
 
+## 0.11.1
+
+### Patch Changes
+
+- d6635ca: `doctor` now warns on Windows that it is experimental and untested (macOS and Linux are supported). The warning does not fail the check.
+
+  The startup cleanup now also removes the worktrees of cancelled executions, and the ones of failed executions after 7 days; the backend decides which.
+
 ## 0.11.0
 
 ### Minor Changes
