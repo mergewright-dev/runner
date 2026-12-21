@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doctor } from '../src/cli/doctor.js';
+import { doctor, windowsWarning } from '../src/cli/doctor.js';
 import { nodeRequirement } from '../src/cli/version.js';
 import { writeConfig } from '../src/config/config.js';
 import { createPaths } from '../src/config/paths.js';
@@ -35,6 +35,35 @@ describe('doctor node check', () => {
 
     expect(passed).toBe(false);
     expect(line).toBe(`✗ node: found ${version}, update Node to ${nodeRequirement}`);
+  });
+});
+
+describe('doctor platform warning', () => {
+  const run = async (platform: NodeJS.Platform) => {
+    const lines: string[] = [];
+    const passed = await doctor(
+      createPaths(await tempDir()),
+      fakeExec,
+      (line) => lines.push(line),
+      `${minimum}.1.0`,
+      fetch,
+      platform,
+    );
+
+    return { passed, lines };
+  };
+
+  it('warns on Windows without failing the check on its own', async () => {
+    const { lines } = await run('win32');
+
+    expect(lines[0]).toBe(`! platform: ${windowsWarning}`);
+    expect(lines.filter((line) => line.startsWith('!'))).toHaveLength(1);
+  });
+
+  it.each(['darwin', 'linux'] as const)('says nothing on %s', async (platform) => {
+    const { lines } = await run(platform);
+
+    expect(lines.some((line) => line.includes('platform'))).toBe(false);
   });
 });
 

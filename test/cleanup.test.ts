@@ -73,6 +73,28 @@ describe('cleanWorktrees', () => {
     ]);
   });
 
+  it('after a restart, removes the old cancelled and failed worktrees the backend released', async () => {
+    const ctx = await createContext();
+    const origin = await createOrigin();
+    // Left on disk by a previous run: cancelled (4), failed for over 7 days (5), failed recently (6), open (7).
+    const cancelled = await realpath(await prepareWorktree(ctx, origin, 4));
+    const oldFailure = await realpath(await prepareWorktree(ctx, origin, 5));
+    const recentFailure = await realpath(await prepareWorktree(ctx, origin, 6));
+    const open = await realpath(await prepareWorktree(ctx, origin, 7));
+    const api = fakeApi((ids) => ids.filter((id) => id === 4 || id === 5));
+
+    const lines = await clean(ctx, api);
+
+    expect(api.removableWorktrees).toHaveBeenCalledWith([4, 5, 6, 7]);
+    expect([cancelled, oldFailure].map((path) => existsSync(path))).toEqual([false, false]);
+    expect([recentFailure, open].map((path) => existsSync(path))).toEqual([true, true]);
+    expect(lines).toEqual([
+      'removed the worktree of execution 4',
+      'removed the worktree of execution 5',
+      'worktree cleanup removed 2 of 4 worktrees',
+    ]);
+  });
+
   it('sends only the numeric folders, in ascending order', async () => {
     const ctx = await createContext();
     for (const name of ['10', '9', '2', 'notes', '07', '0', '3.5']) {

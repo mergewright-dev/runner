@@ -57,13 +57,16 @@ const nodeCheck = (current: string) => async (): Promise<string> => {
   return current;
 };
 
-/** Prints one line per check and returns whether all passed. */
+export const windowsWarning = 'macOS and Linux are supported; Windows is experimental and untested';
+
+/** Prints one line per check and returns whether all passed; a `!` line is a warning and does not count. */
 export const doctor = async (
   paths: Paths,
   execImpl: Exec,
   print = console.log,
   nodeVersion = process.versions.node,
   fetchImpl: typeof fetch = fetch,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> => {
   const checks: Check[] = [
     { name: 'node', run: nodeCheck(nodeVersion) },
@@ -94,6 +97,11 @@ export const doctor = async (
     },
     { name: 'backend', run: backendCheck(paths.config, fetchImpl) },
   ];
+
+  // A warning, not a failure: it never changes the result.
+  if (platform === 'win32') {
+    print(`! platform: ${windowsWarning}`);
+  }
 
   let allPassed = true;
   for (const check of checks) {

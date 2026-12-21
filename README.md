@@ -12,6 +12,7 @@ not hold the product's prompts or rules.
 
 - Node.js 22 or newer
 - `git`, the GitHub CLI (`gh`) logged in, and Claude Code logged in
+- macOS or Linux. macOS and Linux are supported; Windows is experimental and untested (`doctor` warns about it)
 
 ## Use
 
