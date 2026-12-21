@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.12.0
+
+### Minor Changes
+
+- c37a605: Apply the allow list of the project to the agent job. The `agent` job accepts `allow` (globs relative to the repository): the agent can edit only what they cover, and a change outside them fails the job with `scope_violation` and the paths in `output.paths`. With or without a list, the `.git` folder and anything outside the repository (including symlinks that leave it) are off limits.
+
 ## 0.11.1
 
 ### Patch Changes
