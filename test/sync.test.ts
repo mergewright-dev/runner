@@ -446,6 +446,18 @@ describe('sync', () => {
       { glob: 'src/?.ts', path: 'src/ab.ts', expected: false },
       { glob: 'a.txt', path: 'aXtxt', expected: false },
       { glob: 'a+(b).txt', path: 'a+(b).txt', expected: true },
+      ...['src/x.ts', 'packages/a/src/x.ts', 'packages/a/b/lib/y.php', 'app/X.php'].map((path) => ({
+        glob: '**/src/**',
+        path,
+        expected: path.includes('src/'),
+      })),
+      ...['**/src/**', '**/app/**', '**/lib/**'].flatMap((glob) =>
+        ['.github/x.yml', 'package.json', 'composer.lock', '.env', '.git/config'].map((path) => ({
+          glob,
+          path,
+          expected: false,
+        })),
+      ),
     ])('matches $glob against $path: $expected', ({ glob, path, expected }) => {
       expect(matchesGlob(glob, path)).toBe(expected);
     });
