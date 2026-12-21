@@ -1,5 +1,17 @@
 # @mergewright-dev/runner
 
+## 0.11.0
+
+### Minor Changes
+
+- 9560bc4: Harden the runner after a security and reliability review.
+
+  - The agent only gets `Read`, `Grep`, `Glob`, `Edit` and `Write`; any other tool fails the job. Checks run with a reduced environment: add variable names to `MERGEWRIGHT_CHECKS_ENV` when a check needs them.
+  - More credential folders are denied to the agent, secrets are masked in logs and check output, and `publish` refuses new `.env` files and known tokens or keys.
+  - The agent has a 60 minute limit (`MERGEWRIGHT_AGENT_TIMEOUT_MINUTES`), `SIGINT`, `SIGTERM` and `SIGHUP` stop the whole process group, and a 401 on the heartbeat stops the job.
+  - A job with a hostile type, or with a branch equal to the base branch, no longer crashes the loop or reaches the base branch.
+  - `login` accepts the token through `--token-stdin` or `MERGEWRIGHT_TOKEN`, validates it against the backend and requires https. `doctor` also checks the git identity, `claude auth status` and the backend.
+
 ## 0.10.1
 
 ### Patch Changes
