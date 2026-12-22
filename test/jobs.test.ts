@@ -979,7 +979,7 @@ describe('publish', () => {
     body: 'Plan and summary',
   };
 
-  it('commits, pushes and opens a draft pull request when there is none', async () => {
+  it('commits, pushes and opens a pull request when there is none', async () => {
     const calls: string[][] = [];
     const exec = withFakeGh(
       (args) =>
@@ -1008,7 +1008,8 @@ describe('publish', () => {
     expect(calls[0]).toEqual(
       expect.arrayContaining(['--head', 'mergewright/task-1', '--state', 'open']),
     );
-    expect(calls[1]).toEqual(expect.arrayContaining(['--draft', '--base', 'main']));
+    expect(calls[1]).toEqual(expect.arrayContaining(['--base', 'main']));
+    expect(calls[1]).not.toContain('--draft');
   });
 
   it('edits the open pull request of the branch and skips the commit when nothing changed', async () => {

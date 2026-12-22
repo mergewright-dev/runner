@@ -37,7 +37,7 @@ example to run more than one runner on the same machine.
 
 - clones the repository into `~/.mergewright/repos` and works in a git worktree per execution
 - runs Claude Code headless, with the tools and the token ceiling the backend sets
-- runs the checks the project defines, commits, pushes and opens a draft pull request
+- runs the checks the project defines, commits, pushes and opens a pull request
 - masks tokens and keys in every log and result before sending them to the backend
 - never force pushes and never merges
 

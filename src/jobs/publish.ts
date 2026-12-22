@@ -121,11 +121,10 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
       ctx.log(`updating ${prUrl}`);
       await gh('pr', 'edit', prUrl, '--title', payload.title, '--body', payload.body);
     } else {
-      ctx.log('opening draft pull request');
+      ctx.log('opening pull request');
       prUrl = await gh(
         'pr',
         'create',
-        '--draft',
         '--head',
         branch,
         '--base',
