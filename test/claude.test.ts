@@ -1,5 +1,9 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ClaudeStream, claudeArgs, claudeScope } from '../src/tools/claude.js';
+import { createPaths } from '../src/config/paths.js';
+import { AGENT_TOOLS, ClaudeStream, claudeArgs, claudeScope } from '../src/tools/claude.js';
+import { tempDir } from './helpers.js';
 
 const assistant = (id: string, usage: object, content: object[] = []) =>
   JSON.stringify({ type: 'assistant', message: { id, usage, content } });
@@ -382,16 +386,7 @@ describe('claudeArgs', () => {
     const args = claudeArgs({ tools: ['Read', 'Edit'], cwd }, home);
     const denied = args[args.indexOf('--disallowed-tools') + 1]?.split(',') ?? [];
 
-    const dirs = [
-      '.ssh',
-      '.aws',
-      '.mergewright',
-      '.config',
-      '.gnupg',
-      '.claude',
-      '.docker',
-      '.kube',
-    ];
+    const dirs = ['.ssh', '.aws', '.config', '.gnupg', '.claude', '.docker', '.kube'];
     for (const dir of dirs) {
       expect(denied).toContain(`Read(//home/dev/${dir}/**)`);
       expect(denied).toContain(`Edit(//home/dev/${dir}/**)`);
@@ -413,5 +408,76 @@ describe('claudeArgs', () => {
 describe('claudeScope', () => {
   it('keeps a tool it does not know by its bare name', () => {
     expect(claudeScope(['WebFetch'], '/w', '/h').allowed).toEqual(['WebFetch']);
+  });
+});
+
+describe('the secrets of the runner home', () => {
+  /** The rule `Tool(//abs/path/**)` as a matcher; `*` stays inside a segment, `**` crosses them. */
+  const matches = (rule: string, tool: string, file: string): boolean => {
+    const body = rule.match(/^(\w+)\((.*)\)$/);
+    if (!body || body[1] !== tool) {
+      return false;
+    }
+    const pattern = (body[2] ?? '')
+      .slice(1)
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*\*/g, '@@')
+      .replace(/\*/g, '[^/]*')
+      .replace(/@@/g, '.*');
+
+    return new RegExp(`^${pattern}$`).test(file);
+  };
+  const denies = (denied: string[], file: string) =>
+    ['Read', 'Edit', 'Grep', 'Glob'].some((tool) =>
+      denied.some((rule) => matches(rule, tool, file)),
+    );
+  const denyList = (args: string[]) =>
+    args[args.indexOf('--disallowed-tools') + 1]?.split(',') ?? [];
+
+  it('does not deny the worktree under ~/.mergewright, but denies its config and lock', async () => {
+    const home = await tempDir('mergewright-home-');
+    const runner = createPaths(join(home, '.mergewright'), 'https://backend.test');
+    const cwd = runner.worktree(1);
+    await mkdir(cwd, { recursive: true });
+    await writeFile(join(cwd, 'a.ts'), '');
+
+    const denied = denyList(
+      claudeArgs({ tools: [...AGENT_TOOLS], cwd, secrets: [runner.config, runner.lock] }, home),
+    );
+
+    expect(denies(denied, join(cwd, 'a.ts'))).toBe(false);
+    expect(denies(denied, join(cwd, 'src', 'deep', 'b.ts'))).toBe(false);
+    expect(denies(denied, join(cwd, '.git'))).toBe(true);
+    expect(denies(denied, runner.config)).toBe(true);
+    expect(denies(denied, runner.lock)).toBe(true);
+    expect(denies(denied, join(home, '.ssh', 'id_rsa'))).toBe(true);
+  });
+
+  it('keeps denying the default config of the home even when the runner passes no secrets', async () => {
+    const home = await tempDir('mergewright-home-');
+    const cwd = createPaths(join(home, '.mergewright')).worktree(1);
+    await mkdir(cwd, { recursive: true });
+
+    const denied = denyList(claudeArgs({ tools: [...AGENT_TOOLS], cwd }, home));
+
+    expect(denies(denied, join(cwd, 'a.ts'))).toBe(false);
+    expect(denies(denied, join(home, '.mergewright', 'config.json'))).toBe(true);
+    expect(denies(denied, join(home, '.mergewright', 'runner.lock'))).toBe(true);
+  });
+
+  it('denies the config and lock of a MERGEWRIGHT_HOME outside the home', async () => {
+    const home = await tempDir('mergewright-home-');
+    const custom = await tempDir('mergewright-custom-');
+    const runner = createPaths(custom, 'https://backend.test');
+    const cwd = runner.worktree(2);
+    await mkdir(cwd, { recursive: true });
+
+    const denied = denyList(
+      claudeArgs({ tools: [...AGENT_TOOLS], cwd, secrets: [runner.config, runner.lock] }, home),
+    );
+
+    expect(denies(denied, join(cwd, 'a.ts'))).toBe(false);
+    expect(denies(denied, runner.config)).toBe(true);
+    expect(denies(denied, runner.lock)).toBe(true);
   });
 });

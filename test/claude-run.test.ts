@@ -1,6 +1,7 @@
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createPaths } from '../src/config/paths.js';
 import { agentTimeoutMs, runClaude } from '../src/tools/claude.js';
 import { tempDir } from './helpers.js';
 
@@ -59,6 +60,38 @@ describe('runClaude with a fake claude', () => {
 
   afterEach(() => {
     process.env.PATH = originalPath;
+  });
+
+  it('hands Claude an argv that does not deny the worktree under ~/.mergewright', async () => {
+    const originalHome = process.env.HOME;
+    const home = await tempDir('mergewright-home-');
+    const paths = createPaths(join(home, '.mergewright'), 'https://backend.test');
+    const cwd = paths.worktree(1);
+    await mkdir(cwd, { recursive: true });
+    await writeFile(
+      join(bin, 'claude'),
+      `#!/bin/sh\ncat > /dev/null\nfor a in "$@"; do echo "$a"; done > "${join(work, 'argv.txt')}"\necho '{"type":"result","subtype":"success","result":"ok"}'\n`,
+    );
+    await chmod(join(bin, 'claude'), 0o755);
+    process.env.HOME = home;
+    try {
+      const outcome = await runClaude(
+        request({
+          cwd,
+          tools: ['Read', 'Grep', 'Glob', 'Edit'],
+          secrets: [paths.config, paths.lock],
+        }),
+      );
+      expect(outcome.status).toBe('completed');
+    } finally {
+      process.env.HOME = originalHome;
+    }
+    const argv = (await readFile(join(work, 'argv.txt'), 'utf8')).split('\n');
+    const denied = argv[argv.indexOf('--disallowed-tools') + 1]?.split(',') ?? [];
+
+    expect(denied.some((rule) => /\.mergewright\/\*\*\)$/.test(rule))).toBe(false);
+    expect(denied).toContain(`Read(/${paths.config})`);
+    expect(denied).toContain(`Glob(/${paths.lock})`);
   });
 
   it('stops the whole group when the time limit passes', async () => {

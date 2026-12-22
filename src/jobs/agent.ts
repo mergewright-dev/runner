@@ -58,6 +58,7 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     maxTokens: payload.max_tokens,
     model: payload.model,
     allow: payload.allow,
+    secrets: [ctx.paths.config, ctx.paths.lock],
     signal: ctx.signal,
     onLine: ctx.log,
   });

@@ -17,6 +17,8 @@ export type ClaudeRequest = {
   onLine: (line: string) => void;
   /** Wall-clock ceiling of the run; defaults to `agentTimeoutMs()`. */
   timeoutMs?: number;
+  /** Exact files the agent never touches, such as the config and the lock of this runner's home. */
+  secrets?: string[];
 };
 
 /** How long one agent run may last when the runner is not told otherwise. */
@@ -340,7 +342,6 @@ export const AGENT_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', 'Edit', '
 const SECRET_DIRS = [
   '.ssh',
   '.aws',
-  '.mergewright',
   '.config',
   '.gnupg',
   '.claude',
@@ -367,6 +368,9 @@ const SECRET_FILES = [
   '.claude.json',
   '.bash_history',
   '.zsh_history',
+  // Not the whole `.mergewright`: the worktrees the agent works in live under it.
+  '.mergewright/config.json',
+  '.mergewright/runner.lock',
 ];
 
 /** What the agent never touches, whatever the list says: the git folder, or the `.git` file of a worktree. */
@@ -392,6 +396,7 @@ export const claudeScope = (
   cwd: string,
   home = homedir(),
   allow?: string[],
+  secrets: string[] = [],
 ): { allowed: string[]; denied: string[] } => {
   const roots = [...new Set([cwd, realPath(cwd)])];
   const scoped = (tool: string) => roots.map((root) => `${tool}(${absolute(root)})`);
@@ -427,6 +432,11 @@ export const claudeScope = (
     ),
   ]);
 
+  // The files of this runner's own home (its real config and lock, wherever `MERGEWRIGHT_HOME` points).
+  const secretFiles = [...new Set(secrets.flatMap((file) => [file, realPath(file)]))].flatMap(
+    (file) => fileTools.map((tool) => `${tool}(${absolute(file, '')})`),
+  );
+
   // The floor: the git folder, for every file tool, with or without a list.
   const gitDenied = roots.flatMap((root) =>
     ['Read', 'Edit', 'Grep', 'Glob'].flatMap((tool) =>
@@ -434,14 +444,20 @@ export const claudeScope = (
     ),
   );
 
-  return { allowed: [...allowed], denied: [...denied, ...gitDenied] };
+  return { allowed: [...allowed], denied: [...denied, ...secretFiles, ...gitDenied] };
 };
 
 export const claudeArgs = (
-  request: Pick<ClaudeRequest, 'tools' | 'model' | 'cwd' | 'allow'>,
+  request: Pick<ClaudeRequest, 'tools' | 'model' | 'cwd' | 'allow' | 'secrets'>,
   home?: string,
 ): string[] => {
-  const { allowed, denied } = claudeScope(request.tools, request.cwd, home, request.allow);
+  const { allowed, denied } = claudeScope(
+    request.tools,
+    request.cwd,
+    home,
+    request.allow,
+    request.secrets,
+  );
 
   return [
     '--print',
