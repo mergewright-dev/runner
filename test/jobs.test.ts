@@ -465,6 +465,22 @@ describe('checks', () => {
     expect(result?.output).toBe('***\ndone');
   });
 
+  it('keeps more of the output of a check that fails than of one that passes', async () => {
+    const { ctx } = await prepared();
+    const long = "echo start; head -c 30000 /dev/zero | tr '\\0' '.'; echo; echo end";
+
+    const outcome = await executeJob(
+      job('checks', { execution_id: 7, commands: [long, `${long}; exit 1`] }),
+      ctx,
+    );
+
+    const [passed, failed] = (outcome.output as { results: { output: string }[] }).results;
+    expect(passed?.output).toHaveLength(20_000);
+    expect(passed?.output).not.toContain('start');
+    expect(failed?.output).toContain('start');
+    expect(failed?.output).toContain('end');
+  });
+
   it('runs every command and fails when one exits non-zero', async () => {
     const { ctx } = await prepared();
 

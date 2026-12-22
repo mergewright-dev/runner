@@ -66,6 +66,9 @@ export const checksEnv = (source: NodeJS.ProcessEnv = process.env): Record<strin
   );
 };
 
+/** A failed check keeps more of its output: the backend looks in it for what names the failures. */
+const FAILED_CHECK_TAIL_CHARS = 200_000;
+
 type CommandResult = { command: string; exit_code: number; output: string };
 
 /** The content hash of each path that differs from the base; `null` when it cannot be read. */
@@ -101,7 +104,7 @@ const differing = (before: Snapshot, after: Snapshot): string[] => {
 export const checks = async (payload: ChecksPayload, ctx: JobContext): Promise<JobOutcome> => {
   const worktree = requireWorktree(payload.execution_id, ctx);
 
-  const runCommand = async (command: string): Promise<CommandResult> => {
+  const runCommand = async (command: string, failedTail?: number): Promise<CommandResult> => {
     ctx.log(`$ ${command}`);
     const result = await ctx.exec(command, [], {
       cwd: worktree,
@@ -113,7 +116,8 @@ export const checks = async (payload: ChecksPayload, ctx: JobContext): Promise<J
       env: { ...checksEnv(), NO_COLOR: '1', FORCE_COLOR: '0' },
     });
     // Masked before it is cut: a secret cut in half no longer matches its pattern.
-    const plain = tail(mask(stripVTControlCharacters(result.output)));
+    const masked = mask(stripVTControlCharacters(result.output));
+    const plain = tail(masked, result.exitCode === 0 ? undefined : failedTail);
     const notes = [
       ...(result.truncated ? ['[output truncated: the command wrote too much]'] : []),
       ...(result.timedOut ? [`[timed out after ${payload.timeout_s}s]`] : []),
@@ -164,7 +168,7 @@ export const checks = async (payload: ChecksPayload, ctx: JobContext): Promise<J
 
   const results: CommandResult[] = [];
   for (const command of payload.commands) {
-    results.push(await runCommand(command));
+    results.push(await runCommand(command, FAILED_CHECK_TAIL_CHARS));
   }
 
   const ok = results.every((result) => result.exit_code === 0);
