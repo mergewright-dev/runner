@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.13.1
+
+### Patch Changes
+
+- bef27d2: Keep the last 200,000 characters of the output of a check that fails, instead of 20,000, so the backend can find in it the name, the assertion and the file of each failure.
+
 ## 0.13.0
 
 ### Minor Changes
