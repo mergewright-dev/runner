@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.12.1
+
+### Patch Changes
+
+- c464dd2: Fix the agent being denied its own worktree: the permission rules denied all of `~/.mergewright`, where the worktrees live. They now deny only the config and the lock of the runner home.
+
 ## 0.12.0
 
 ### Minor Changes
