@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.13.0
+
+### Minor Changes
+
+- a20ec7f: Let the agent delete and rename files. The `agent` job accepts `delete_allow`: the runner removes the files the agent lists in `delete`, after checking each path (inside the worktree, no symlinks on the way, not `.git`, `.husky`, `.githooks` or a secret file, covered by the list, regular file only). A refused path fails the job with `scope_violation` and nothing is deleted.
+
 ## 0.12.1
 
 ### Patch Changes
