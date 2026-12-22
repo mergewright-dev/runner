@@ -1,6 +1,7 @@
 import { AGENT_TOOLS } from '../tools/claude.js';
 import { changedFiles, git, gitDiff, gitSucceeds } from '../tools/git.js';
 import { matchesGlob } from './conclude.js';
+import { type DeletePlan, deleteFiles, planDeletes } from './delete.js';
 import type { AgentPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
 import { breaksFloor, requireWorktree } from './worktree.js';
@@ -31,6 +32,53 @@ export const parseAgentJson = (text: string): Record<string, unknown> | null => 
     (fenced === undefined ? null : asObject(fenced)) ??
     (first !== -1 && last > first ? asObject(text.slice(first, last + 1)) : null)
   );
+};
+
+/** The longest `delete` list the backend takes. */
+const MAX_DELETES = 100;
+
+/**
+ * Removes the files the agent listed in `delete`, or none of them when one is refused. Null when
+ * the job does not allow deleting or the agent asked for nothing.
+ */
+const applyDeletes = async (
+  payload: AgentPayload,
+  ctx: JobContext,
+  worktree: string,
+  asked: unknown,
+  merging: boolean,
+): Promise<DeletePlan | null> => {
+  // A list the backend would refuse is left to it, which asks for the whole answer again.
+  if (
+    !Array.isArray(asked) ||
+    asked.length === 0 ||
+    asked.length > MAX_DELETES ||
+    !asked.every((path) => typeof path === 'string')
+  ) {
+    return null;
+  }
+  const edits = payload.tools.some((tool) => tool === 'Edit' || tool === 'Write');
+  if (payload.delete_allow === undefined || !edits) {
+    ctx.log('delete ignored: this job does not allow deleting files');
+
+    return null;
+  }
+
+  // With a merge open only the files in conflict may go: the merge refuses any other change.
+  const conflicted = merging
+    ? (await git(ctx.exec, worktree, 'diff', '--name-only', '--diff-filter=U', '-z'))
+        .split('\0')
+        .filter((path) => path !== '')
+    : undefined;
+  const plan = await planDeletes(worktree, asked, payload.delete_allow, conflicted);
+  if (plan.refused.length === 0) {
+    await deleteFiles(worktree, plan.files);
+    for (const file of plan.files) {
+      ctx.log(`deleted ${file}`);
+    }
+  }
+
+  return plan;
 };
 
 export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<JobOutcome> => {
@@ -96,6 +144,20 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     '--quiet',
     'MERGE_HEAD',
   );
+
+  // Removed before the diff, so checks and reviews see the change as it will be published.
+  const deleted = await applyDeletes(payload, ctx, worktree, output.delete, merging);
+  if (deleted?.refused.length) {
+    ctx.log(`the agent asked to delete what it may not: ${deleted.refused.join(', ')}`);
+
+    return {
+      ok: false,
+      error_reason: 'scope_violation',
+      output: { paths: deleted.refused, delete_refused: true },
+      ...tokens,
+    };
+  }
+
   if (!merging) {
     await git(ctx.exec, worktree, 'add', '--intent-to-add', '--all');
   }
@@ -129,5 +191,6 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     files_changed: filesChanged,
     diff: await gitDiff(ctx.exec, worktree, base),
     ...tokens,
+    ...(deleted ? { deleted: deleted.files } : {}),
   };
 };

@@ -36,6 +36,8 @@ export type JobOutcome = {
   tokens_cache_read?: number;
   tokens_out?: number;
   tools?: ToolUsage[];
+  /** The files removed because the agent asked for it. */
+  deleted?: string[];
 };
 
 export type ResultBody = JobOutcome & {

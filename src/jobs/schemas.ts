@@ -59,6 +59,8 @@ export const agentSchema = z.object({
   model: z.string().min(1).optional(),
   /** Globs, relative to the repository, of the files the agent may change; anything else is denied. Absent: no list to apply. */
   allow: z.array(z.string().min(1)).optional(),
+  /** Globs of the files the runner may delete when the agent asks to. Absent: nothing is deleted. */
+  delete_allow: z.array(z.string().min(1)).optional(),
 });
 
 export const checksSchema = z.object({
