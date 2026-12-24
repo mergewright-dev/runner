@@ -38,7 +38,9 @@ describe('runClaude with a fake claude', () => {
   const request = (overrides = {}) => ({
     cwd: work,
     prompt: 'go',
-    tools: ['Read'],
+    tools: [
+      'Read',
+    ],
     maxTokens: 1_000,
     signal: new AbortController().signal,
     onLine: () => {},
@@ -67,7 +69,9 @@ describe('runClaude with a fake claude', () => {
     const home = await tempDir('mergewright-home-');
     const paths = createPaths(join(home, '.mergewright'), 'https://backend.test');
     const cwd = paths.worktree(1);
-    await mkdir(cwd, { recursive: true });
+    await mkdir(cwd, {
+      recursive: true,
+    });
     await writeFile(
       join(bin, 'claude'),
       `#!/bin/sh\ncat > /dev/null\nfor a in "$@"; do echo "$a"; done > "${join(work, 'argv.txt')}"\necho '{"type":"result","subtype":"success","result":"ok"}'\n`,
@@ -78,8 +82,16 @@ describe('runClaude with a fake claude', () => {
       const outcome = await runClaude(
         request({
           cwd,
-          tools: ['Read', 'Grep', 'Glob', 'Edit'],
-          secrets: [paths.config, paths.lock],
+          tools: [
+            'Read',
+            'Grep',
+            'Glob',
+            'Edit',
+          ],
+          secrets: [
+            paths.config,
+            paths.lock,
+          ],
         }),
       );
       expect(outcome.status).toBe('completed');
@@ -97,22 +109,42 @@ describe('runClaude with a fake claude', () => {
   it('stops the whole group when the time limit passes', async () => {
     await fakeClaude('', '');
 
-    const outcome = await runClaude(request({ timeoutMs: 600 }));
+    const outcome = await runClaude(
+      request({
+        timeoutMs: 600,
+      }),
+    );
 
-    expect(outcome).toMatchObject({ status: 'failed', message: expect.stringContaining('time') });
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      message: expect.stringContaining('time'),
+    });
     expect(await childGone()).toBe(true);
   });
 
   it('stops the whole group when the token budget is exceeded', async () => {
     const big = JSON.stringify({
       type: 'assistant',
-      message: { id: 'm1', usage: { input_tokens: 5_000, output_tokens: 1 }, content: [] },
+      message: {
+        id: 'm1',
+        usage: {
+          input_tokens: 5_000,
+          output_tokens: 1,
+        },
+        content: [],
+      },
     });
     await fakeClaude('', `echo '${big}'`);
 
-    const outcome = await runClaude(request({ timeoutMs: 20_000 }));
+    const outcome = await runClaude(
+      request({
+        timeoutMs: 20_000,
+      }),
+    );
 
-    expect(outcome).toMatchObject({ status: 'budget_exceeded' });
+    expect(outcome).toMatchObject({
+      status: 'budget_exceeded',
+    });
     expect(await childGone()).toBe(true);
   });
 
@@ -121,7 +153,12 @@ describe('runClaude with a fake claude', () => {
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 500);
 
-    const outcome = await runClaude(request({ signal: controller.signal, timeoutMs: 20_000 }));
+    const outcome = await runClaude(
+      request({
+        signal: controller.signal,
+        timeoutMs: 20_000,
+      }),
+    );
 
     expect(outcome.status).toBe('failed');
     expect(await childGone()).toBe(true);
@@ -131,8 +168,20 @@ describe('runClaude with a fake claude', () => {
 describe('agentTimeoutMs', () => {
   it('defaults to 60 minutes and reads the runner environment variable', () => {
     expect(agentTimeoutMs({})).toBe(60 * 60_000);
-    expect(agentTimeoutMs({ MERGEWRIGHT_AGENT_TIMEOUT_MINUTES: '5' })).toBe(5 * 60_000);
-    expect(agentTimeoutMs({ MERGEWRIGHT_AGENT_TIMEOUT_MINUTES: 'abc' })).toBe(60 * 60_000);
-    expect(agentTimeoutMs({ MERGEWRIGHT_AGENT_TIMEOUT_MINUTES: '-1' })).toBe(60 * 60_000);
+    expect(
+      agentTimeoutMs({
+        MERGEWRIGHT_AGENT_TIMEOUT_MINUTES: '5',
+      }),
+    ).toBe(5 * 60_000);
+    expect(
+      agentTimeoutMs({
+        MERGEWRIGHT_AGENT_TIMEOUT_MINUTES: 'abc',
+      }),
+    ).toBe(60 * 60_000);
+    expect(
+      agentTimeoutMs({
+        MERGEWRIGHT_AGENT_TIMEOUT_MINUTES: '-1',
+      }),
+    ).toBe(60 * 60_000);
   });
 });

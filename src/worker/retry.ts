@@ -15,7 +15,9 @@ export const sleep: Sleep = (ms, signal) =>
         clearTimeout(timer);
         resolve();
       },
-      { once: true },
+      {
+        once: true,
+      },
     );
   });
 
@@ -59,7 +61,10 @@ export const NOT_FOUND_RETRY_MS = 300_000;
  */
 export const withRetry = async <T>(
   call: () => Promise<T>,
-  options: { sleep: Sleep; onRetry: (error: unknown, waitMs: number) => void },
+  options: {
+    sleep: Sleep;
+    onRetry: (error: unknown, waitMs: number) => void;
+  },
 ): Promise<T> => {
   // Stays null until the first 404; a clock would make the limit depend on how long the calls take.
   let waitedSinceNotFound: number | null = null;

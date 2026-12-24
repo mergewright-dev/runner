@@ -19,9 +19,12 @@ export const MAX_LOG_LINE_CHARS = 5_000;
 
 /** Breaks a log entry into lines the backend accepts. */
 export const logLines = (entry: string): string[] =>
-  entry
-    .split('\n')
-    .flatMap((line) => line.match(new RegExp(`.{1,${MAX_LOG_LINE_CHARS}}`, 'gs')) ?? ['']);
+  entry.split('\n').flatMap(
+    (line) =>
+      line.match(new RegExp(`.{1,${MAX_LOG_LINE_CHARS}}`, 'gs')) ?? [
+        '',
+      ],
+  );
 
 export type Stopper = {
   /** Set on the first Ctrl+C: finish the current job, then leave. */
@@ -126,7 +129,10 @@ const runJob = async (
   const pending: string[] = [];
   const lost = new AbortController();
   let unauthorized: UnauthorizedError | null = null;
-  const signal = AbortSignal.any([stopper.kill, lost.signal]);
+  const signal = AbortSignal.any([
+    stopper.kill,
+    lost.signal,
+  ]);
 
   const maskLine = createLineMasker();
   const log = (line: string) => {
@@ -188,7 +194,11 @@ const runJob = async (
       ...outcome,
       duration_ms: Date.now() - startedAt,
       logs: pending.splice(0),
-      ...(usage ? { usage } : {}),
+      ...(usage
+        ? {
+            usage,
+          }
+        : {}),
     });
     await retry(() => deps.api.result(job.id, body));
     deps.print(`job #${job.id} ${outcome.ok ? 'done' : `failed (${outcome.error_reason})`}`);
@@ -224,7 +234,9 @@ const reportRefusedResult = async (
         ok: false,
         error_reason: 'unknown',
         duration_ms: durationMs,
-        logs: [`The backend refused the result of this job (${refused.status}).`],
+        logs: [
+          `The backend refused the result of this job (${refused.status}).`,
+        ],
       }),
     );
     deps.print(`job #${job.id} marked as failed`);

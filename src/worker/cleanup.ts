@@ -21,7 +21,9 @@ const localExecutionIds = async (folder: string): Promise<number[]> => {
   if (!existsSync(folder)) {
     return [];
   }
-  const entries = await readdir(folder, { withFileTypes: true });
+  const entries = await readdir(folder, {
+    withFileTypes: true,
+  });
 
   return entries
     .filter((entry) => entry.isDirectory() && /^[1-9]\d*$/.test(entry.name))
@@ -32,17 +34,35 @@ const localExecutionIds = async (folder: string): Promise<number[]> => {
 
 /** Removes the worktree through its clone; a folder git no longer knows is just deleted. */
 const removeWorktree = async (exec: Exec, worktree: string): Promise<void> => {
-  const findClone = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
-  const commonDir = await exec('git', findClone, { cwd: worktree });
+  const findClone = [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-common-dir',
+  ];
+  const commonDir = await exec('git', findClone, {
+    cwd: worktree,
+  });
   if (commonDir.exitCode === 0) {
-    const removed = await exec('git', ['worktree', 'remove', '--force', worktree], {
-      cwd: commonDir.output.trim(),
-    });
+    const removed = await exec(
+      'git',
+      [
+        'worktree',
+        'remove',
+        '--force',
+        worktree,
+      ],
+      {
+        cwd: commonDir.output.trim(),
+      },
+    );
     if (removed.exitCode === 0) {
       return;
     }
   }
-  await rm(worktree, { recursive: true, force: true });
+  await rm(worktree, {
+    recursive: true,
+    force: true,
+  });
 };
 
 /**

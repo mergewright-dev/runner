@@ -60,5 +60,9 @@ export const failure = (
 ): JobOutcome => ({
   ok: false,
   error_reason,
-  ...(output ? { output } : {}),
+  ...(output
+    ? {
+        output,
+      }
+    : {}),
 });

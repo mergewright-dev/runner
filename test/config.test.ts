@@ -7,7 +7,10 @@ import { tempDir } from './helpers.js';
 describe('config', () => {
   it('writes a config only its owner can read and reads it back', async () => {
     const paths = createPaths(await tempDir());
-    await writeConfig(paths.config, { url: 'https://mergewright.test', token: '1|secret' });
+    await writeConfig(paths.config, {
+      url: 'https://mergewright.test',
+      token: '1|secret',
+    });
 
     expect(await readConfig(paths.config)).toEqual({
       url: 'https://mergewright.test',
@@ -25,28 +28,60 @@ describe('config', () => {
   it('refuses an invalid URL', async () => {
     const paths = createPaths(await tempDir());
 
-    await expect(writeConfig(paths.config, { url: 'not a url', token: 'x' })).rejects.toThrow();
+    await expect(
+      writeConfig(paths.config, {
+        url: 'not a url',
+        token: 'x',
+      }),
+    ).rejects.toThrow();
   });
 
   it.each([
-    ['http://localhost:8000'],
-    ['http://127.0.0.1'],
-    ['http://[::1]:8000'],
-    ['https://mergewright.test'],
+    [
+      'http://localhost:8000',
+    ],
+    [
+      'http://127.0.0.1',
+    ],
+    [
+      'http://[::1]:8000',
+    ],
+    [
+      'https://mergewright.test',
+    ],
   ])('reads a hand-edited config with %s', async (url) => {
     const paths = createPaths(await tempDir());
-    await writeFile(paths.config, JSON.stringify({ url, token: 't' }));
+    await writeFile(
+      paths.config,
+      JSON.stringify({
+        url,
+        token: 't',
+      }),
+    );
 
     expect((await readConfig(paths.config)).url).toBe(url);
   });
 
-  it.each([['http://mergewright.test'], ['http://localhost.evil.test'], ['ftp://x.test']])(
-    'refuses a hand-edited config with %s',
-    async (url) => {
-      const paths = createPaths(await tempDir());
-      await writeFile(paths.config, JSON.stringify({ url, token: 't' }));
+  it.each([
+    [
+      'http://mergewright.test',
+    ],
+    [
+      'http://localhost.evil.test',
+    ],
+    [
+      'ftp://x.test',
+    ],
+  ])('refuses a hand-edited config with %s', async (url) => {
+    const paths = createPaths(await tempDir());
+    await writeFile(
+      paths.config,
+      JSON.stringify({
+        url,
+        token: 't',
+      }),
+    );
 
-      await expect(readConfig(paths.config)).rejects.toThrow(/https/);
-    },
-  );
+    await expect(readConfig(paths.config)).rejects.toThrow(/https/);
+  });
 });

@@ -7,15 +7,30 @@ export const NETWORK_TIMEOUT_MS = 20 * 60_000;
 export const MAX_DIFF_CHARS = 1_500_000;
 
 export const git = (execImpl: Exec, cwd: string, ...args: string[]): Promise<string> =>
-  run(execImpl, 'git', args, { cwd });
+  run(execImpl, 'git', args, {
+    cwd,
+  });
 
 /** Like `git`, with the output whole: for a diff or a list the backend reads from the start. */
 export const gitFull = (execImpl: Exec, cwd: string, ...args: string[]): Promise<string> =>
-  run(execImpl, 'git', args, { cwd, full: true });
+  run(execImpl, 'git', args, {
+    cwd,
+    full: true,
+  });
 
 /** `git diff <base>`, cut at `MAX_DIFF_CHARS` with a marker that says how much was left out. */
 export const gitDiff = async (execImpl: Exec, cwd: string, base: string): Promise<string> => {
-  const result = await execImpl('git', ['diff', base], { cwd, full: true });
+  const result = await execImpl(
+    'git',
+    [
+      'diff',
+      base,
+    ],
+    {
+      cwd,
+      full: true,
+    },
+  );
   if (result.exitCode !== 0 && result.truncated !== true) {
     throw new CommandError(`git diff ${base}`, result);
   }
@@ -33,13 +48,23 @@ export const gitRemote = (
   cwd: string,
   signal: AbortSignal | undefined,
   ...args: string[]
-): Promise<string> => run(execImpl, 'git', args, { cwd, timeoutMs: NETWORK_TIMEOUT_MS, signal });
+): Promise<string> =>
+  run(execImpl, 'git', args, {
+    cwd,
+    timeoutMs: NETWORK_TIMEOUT_MS,
+    signal,
+  });
 
 export const gitSucceeds = async (
   execImpl: Exec,
   cwd: string,
   ...args: string[]
-): Promise<boolean> => (await execImpl('git', args, { cwd })).exitCode === 0;
+): Promise<boolean> =>
+  (
+    await execImpl('git', args, {
+      cwd,
+    })
+  ).exitCode === 0;
 
 const names = (text: string): string[] => (text === '' ? [] : text.split('\n'));
 
@@ -57,5 +82,10 @@ export const changedFiles = async (
     await gitFull(execImpl, cwd, 'ls-files', '--others', '--exclude-standard'),
   );
 
-  return [...new Set([...tracked, ...untracked])].sort();
+  return [
+    ...new Set([
+      ...tracked,
+      ...untracked,
+    ]),
+  ].sort();
 };

@@ -1,7 +1,9 @@
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 
-const base = { execution_id: z.number().int().positive() };
+const base = {
+  execution_id: z.number().int().positive(),
+};
 /** A path inside the worktree: relative, without `..`. */
 const relativePath = z
   .string()
@@ -32,7 +34,12 @@ export const repoUrl = z
   .min(1)
   .refine((value) => {
     if (/^https:\/\/\S+$/.test(value)) {
-      return URL.canParse(value) && ![...value].some(isControl);
+      return (
+        URL.canParse(value) &&
+        ![
+          ...value,
+        ].some(isControl)
+      );
     }
 
     return /^git@\w[\w.-]*:\w[\w.-]*(\/\w[\w.-]*)+$/.test(value) && !value.includes('..');
@@ -47,7 +54,9 @@ export const prepareSchema = z
   })
   .refine((payload) => payload.branch !== payload.base_branch, {
     message: 'branch must differ from base_branch',
-    path: ['branch'],
+    path: [
+      'branch',
+    ],
   });
 
 export const agentSchema = z.object({
@@ -85,11 +94,24 @@ export const publishSchema = z.object({
 export const syncSchema = z.object({
   ...base,
   base_branch: branchName,
-  mode: z.enum(['merge', 'keep_conflicts', 'conclude']).default('merge'),
+  mode: z
+    .enum([
+      'merge',
+      'keep_conflicts',
+      'conclude',
+    ])
+    .default('merge'),
   /** `conclude` only: the files in conflict, the globs accepted outside them and the renames to apply. */
   conflicted: z.array(relativePath).default([]),
   allowed: z.array(z.string().min(1)).default([]),
-  renames: z.array(z.object({ from: relativePath, to: relativePath })).default([]),
+  renames: z
+    .array(
+      z.object({
+        from: relativePath,
+        to: relativePath,
+      }),
+    )
+    .default([]),
 });
 
 export type SyncPayload = z.infer<typeof syncSchema>;

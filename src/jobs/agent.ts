@@ -87,7 +87,9 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     const message = `the runner does not give the agent the tool(s) ${refused.join(', ')}; it allows only ${AGENT_TOOLS.join(', ')}`;
     ctx.log(message);
 
-    return failure('invalid_output', { message });
+    return failure('invalid_output', {
+      message,
+    });
   }
 
   const worktree = requireWorktree(payload.execution_id, ctx);
@@ -106,7 +108,10 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     maxTokens: payload.max_tokens,
     model: payload.model,
     allow: payload.allow,
-    secrets: [ctx.paths.config, ctx.paths.lock],
+    secrets: [
+      ctx.paths.config,
+      ctx.paths.lock,
+    ],
     signal: ctx.signal,
     onLine: ctx.log,
   });
@@ -115,7 +120,11 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     tokens_cache_write: claude.tokens.cacheWrite,
     tokens_cache_read: claude.tokens.cacheRead,
     tokens_out: claude.tokens.out,
-    ...(claude.tools?.length ? { tools: claude.tools } : {}),
+    ...(claude.tools?.length
+      ? {
+          tools: claude.tools,
+        }
+      : {}),
   };
 
   if (claude.status !== 'completed') {
@@ -131,7 +140,12 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
   if (output === null) {
     ctx.log('the agent did not end with a JSON object');
 
-    return { ...failure('invalid_output', { text: claude.text }), ...tokens };
+    return {
+      ...failure('invalid_output', {
+        text: claude.text,
+      }),
+      ...tokens,
+    };
   }
 
   // The diff only shows a new file once the index knows it. With a merge open the index stays as it
@@ -153,7 +167,10 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     return {
       ok: false,
       error_reason: 'scope_violation',
-      output: { paths: deleted.refused, delete_refused: true },
+      output: {
+        paths: deleted.refused,
+        delete_refused: true,
+      },
       ...tokens,
     };
   }
@@ -179,7 +196,9 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     return {
       ok: false,
       error_reason: 'scope_violation',
-      output: { paths: outside },
+      output: {
+        paths: outside,
+      },
       files_changed: filesChanged,
       ...tokens,
     };
@@ -191,6 +210,10 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     files_changed: filesChanged,
     diff: await gitDiff(ctx.exec, worktree, base),
     ...tokens,
-    ...(deleted ? { deleted: deleted.files } : {}),
+    ...(deleted
+      ? {
+          deleted: deleted.files,
+        }
+      : {}),
   };
 };

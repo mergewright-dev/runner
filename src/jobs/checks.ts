@@ -41,7 +41,10 @@ const CHECKS_ENV_NAMES = new Set([
   'PYENV_ROOT',
   'RBENV_ROOT',
 ]);
-const CHECKS_ENV_PREFIXES = ['LC_', 'XDG_'];
+const CHECKS_ENV_PREFIXES = [
+  'LC_',
+  'XDG_',
+];
 
 /** Names the user of the runner adds to what the checks keep, comma separated. */
 const EXTRA_ENV_VARIABLE = 'MERGEWRIGHT_CHECKS_ENV';
@@ -57,7 +60,12 @@ export const checksEnv = (source: NodeJS.ProcessEnv = process.env): Record<strin
 
   return Object.fromEntries(
     Object.entries(source).filter(
-      (entry): entry is [string, string] =>
+      (
+        entry,
+      ): entry is [
+        string,
+        string,
+      ] =>
         entry[1] !== undefined &&
         (CHECKS_ENV_NAMES.has(entry[0]) ||
           extra.has(entry[0]) ||
@@ -69,7 +77,11 @@ export const checksEnv = (source: NodeJS.ProcessEnv = process.env): Record<strin
 /** A failed check keeps more of its output: the backend looks in it for what names the failures. */
 const FAILED_CHECK_TAIL_CHARS = 200_000;
 
-type CommandResult = { command: string; exit_code: number; output: string };
+type CommandResult = {
+  command: string;
+  exit_code: number;
+  output: string;
+};
 
 /** The content hash of each path that differs from the base; `null` when it cannot be read. */
 type Snapshot = Map<string, string | null>;
@@ -95,8 +107,13 @@ const snapshot = async (ctx: JobContext, worktree: string, base: string): Promis
 
 /** The paths that are in only one of the snapshots or whose content changed between them. */
 const differing = (before: Snapshot, after: Snapshot): string[] => {
-  const paths = new Set([...before.keys(), ...after.keys()]);
-  const changed = [...paths].filter((path) => before.get(path) !== after.get(path));
+  const paths = new Set([
+    ...before.keys(),
+    ...after.keys(),
+  ]);
+  const changed = [
+    ...paths,
+  ].filter((path) => before.get(path) !== after.get(path));
 
   return changed.sort();
 };
@@ -113,23 +130,48 @@ export const checks = async (payload: ChecksPayload, ctx: JobContext): Promise<J
       signal: ctx.signal,
       full: true,
       cleanEnv: true,
-      env: { ...checksEnv(), NO_COLOR: '1', FORCE_COLOR: '0' },
+      env: {
+        ...checksEnv(),
+        NO_COLOR: '1',
+        FORCE_COLOR: '0',
+      },
     });
     // Masked before it is cut: a secret cut in half no longer matches its pattern.
     const masked = mask(stripVTControlCharacters(result.output));
     const plain = tail(masked, result.exitCode === 0 ? undefined : failedTail);
     const notes = [
-      ...(result.truncated ? ['[output truncated: the command wrote too much]'] : []),
-      ...(result.timedOut ? [`[timed out after ${payload.timeout_s}s]`] : []),
+      ...(result.truncated
+        ? [
+            '[output truncated: the command wrote too much]',
+          ]
+        : []),
+      ...(result.timedOut
+        ? [
+            `[timed out after ${payload.timeout_s}s]`,
+          ]
+        : []),
     ];
-    const output = [plain, ...notes].join('\n');
+    const output = [
+      plain,
+      ...notes,
+    ].join('\n');
     ctx.log(`exit ${result.exitCode}`);
 
-    return { command, exit_code: result.exitCode, output };
+    return {
+      command,
+      exit_code: result.exitCode,
+      output,
+    };
   };
 
-  const formatting: { formatted?: string[]; format_results?: CommandResult[] } = {};
-  const changes: { files_changed?: string[]; diff?: string } = {};
+  const formatting: {
+    formatted?: string[];
+    format_results?: CommandResult[];
+  } = {};
+  const changes: {
+    files_changed?: string[];
+    diff?: string;
+  } = {};
 
   if (payload.format_commands.length > 0) {
     const base = payload.base_ref ?? 'HEAD';
@@ -161,7 +203,9 @@ export const checks = async (payload: ChecksPayload, ctx: JobContext): Promise<J
     formatting.format_results = formatResults;
     if (formatted.length > 0) {
       ctx.log(`format commands changed ${formatted.length} file(s)`);
-      changes.files_changed = [...after.keys()];
+      changes.files_changed = [
+        ...after.keys(),
+      ];
       changes.diff = await gitDiff(ctx.exec, worktree, base);
     }
   }
@@ -172,11 +216,23 @@ export const checks = async (payload: ChecksPayload, ctx: JobContext): Promise<J
   }
 
   const ok = results.every((result) => result.exit_code === 0);
-  const output = { results, ...formatting };
+  const output = {
+    results,
+    ...formatting,
+  };
 
   if (!ok) {
-    return { ok, error_reason: 'checks_failed', output, ...changes };
+    return {
+      ok,
+      error_reason: 'checks_failed',
+      output,
+      ...changes,
+    };
   }
 
-  return { ok, output, ...changes };
+  return {
+    ok,
+    output,
+    ...changes,
+  };
 };

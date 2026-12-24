@@ -43,7 +43,11 @@ const newFilesWithSecrets = async (ctx: JobContext, worktree: string): Promise<s
 export const publish = async (payload: PublishPayload, ctx: JobContext): Promise<JobOutcome> => {
   const worktree = requireWorktree(payload.execution_id, ctx);
   const gh = (...args: string[]) =>
-    run(ctx.exec, 'gh', args, { cwd: worktree, timeoutMs: NETWORK_TIMEOUT_MS, signal: ctx.signal });
+    run(ctx.exec, 'gh', args, {
+      cwd: worktree,
+      timeoutMs: NETWORK_TIMEOUT_MS,
+      signal: ctx.signal,
+    });
 
   try {
     const branch = await git(ctx.exec, worktree, 'rev-parse', '--abbrev-ref', 'HEAD');
@@ -62,9 +66,13 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
       if (!(await staysInside(worktree, target))) {
         ctx.log(`refusing to write ${path}: it resolves outside the worktree`);
 
-        return failure('invalid_output', { message: `${path} resolves outside the worktree` });
+        return failure('invalid_output', {
+          message: `${path} resolves outside the worktree`,
+        });
       }
-      await mkdir(dirname(target), { recursive: true });
+      await mkdir(dirname(target), {
+        recursive: true,
+      });
       await writeFile(target, content);
       ctx.log(`wrote ${path}`);
     }
@@ -74,14 +82,26 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
       const message = `refusing to commit: ${leaking.join(', ')} look(s) like holding a secret`;
       ctx.log(message);
 
-      return failure('invalid_output', { message });
+      return failure('invalid_output', {
+        message,
+      });
     }
 
     await git(ctx.exec, worktree, 'add', '--all');
     if (!(await gitSucceeds(ctx.exec, worktree, 'diff', '--cached', '--quiet'))) {
       ctx.log('committing changes');
       const message = payload.commit_message ?? payload.title;
-      const commit = await ctx.exec('git', ['commit', '--message', message], { cwd: worktree });
+      const commit = await ctx.exec(
+        'git',
+        [
+          'commit',
+          '--message',
+          message,
+        ],
+        {
+          cwd: worktree,
+        },
+      );
       if (commit.exitCode !== 0) {
         ctx.log(`commit refused: ${commit.output}`);
 
@@ -142,7 +162,10 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
 
     return {
       ok: true,
-      output: { pr_url: prUrl, head_sha: await git(ctx.exec, worktree, 'rev-parse', 'HEAD') },
+      output: {
+        pr_url: prUrl,
+        head_sha: await git(ctx.exec, worktree, 'rev-parse', 'HEAD'),
+      },
     };
   } catch (error) {
     if (error instanceof CommandError) {

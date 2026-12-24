@@ -18,7 +18,12 @@ import {
   withFakeGh,
 } from './helpers.js';
 
-const job = (type: string, payload: object, id = 1) => ({ id, type, step: type, payload });
+const job = (type: string, payload: object, id = 1) => ({
+  id,
+  type,
+  step: type,
+  payload,
+});
 
 const prepared = async (overrides = {}) => {
   const ctx = await createContext(overrides);
@@ -35,32 +40,60 @@ const prepared = async (overrides = {}) => {
   const worktree = ctx.paths.worktree(7);
   await configureIdentity(worktree);
 
-  return { ctx, origin, outcome, worktree };
+  return {
+    ctx,
+    origin,
+    outcome,
+    worktree,
+  };
 };
 
 describe('exec', () => {
   it('stops what a timed out command spawned, not only the command', async () => {
     const pids: number[] = [];
 
-    const result = await exec('sh', ['-c', 'sleep 300 & echo $! ; wait'], {
-      timeoutMs: 500,
-      onLine: (line) => pids.push(Number(line)),
-    });
+    const result = await exec(
+      'sh',
+      [
+        '-c',
+        'sleep 300 & echo $! ; wait',
+      ],
+      {
+        timeoutMs: 500,
+        onLine: (line) => pids.push(Number(line)),
+      },
+    );
 
     expect(result.timedOut).toBe(true);
     expect(() => process.kill(pids[0] as number, 0)).toThrow();
   });
 
   it('stops a command that writes more than it may keep, and says so', async () => {
-    const result = await exec('sh', ['-c', 'yes | head -c 80000000'], { full: true });
+    const result = await exec(
+      'sh',
+      [
+        '-c',
+        'yes | head -c 80000000',
+      ],
+      {
+        full: true,
+      },
+    );
 
     expect(result.truncated).toBe(true);
     expect(result.output.length).toBeLessThan(MAX_BUFFER_CHARS + 1_000_000);
   }, 30_000);
 
   it('runs the command in a process group of its own', async () => {
-    const own = await exec('ps', ['-o', 'pgid=', '-p', String(process.pid)]);
-    const child = await exec('ps -o pgid= -p $$', [], { shell: true });
+    const own = await exec('ps', [
+      '-o',
+      'pgid=',
+      '-p',
+      String(process.pid),
+    ]);
+    const child = await exec('ps -o pgid= -p $$', [], {
+      shell: true,
+    });
 
     expect(child.exitCode).toBe(0);
     expect(child.output.trim()).not.toBe(own.output.trim());
@@ -71,7 +104,10 @@ describe('exec', () => {
     setTimeout(() => controller.abort(), 100);
     const startedAt = Date.now();
 
-    const result = await exec('sleep 30 & wait', [], { shell: true, signal: controller.signal });
+    const result = await exec('sleep 30 & wait', [], {
+      shell: true,
+      signal: controller.signal,
+    });
 
     expect(result.exitCode).not.toBe(0);
     expect(Date.now() - startedAt).toBeLessThan(5_000);
@@ -102,29 +138,60 @@ describe('executeJob', () => {
       ok: false,
       error_reason: 'invalid_output',
     });
-    expect(await executeJob(job('checks', { execution_id: 1 }), ctx)).toEqual({
+    expect(
+      await executeJob(
+        job('checks', {
+          execution_id: 1,
+        }),
+        ctx,
+      ),
+    ).toEqual({
       ok: false,
       error_reason: 'invalid_output',
     });
   });
 
-  it.each([['constructor'], ['toString'], ['__proto__'], ['hasOwnProperty'], [42], [null]])(
-    'refuses the hostile job type %s without throwing',
-    async (type) => {
-      const ctx = await createContext();
+  it.each([
+    [
+      'constructor',
+    ],
+    [
+      'toString',
+    ],
+    [
+      '__proto__',
+    ],
+    [
+      'hasOwnProperty',
+    ],
+    [
+      42,
+    ],
+    [
+      null,
+    ],
+  ])('refuses the hostile job type %s without throwing', async (type) => {
+    const ctx = await createContext();
 
-      expect(await executeJob(job(type as string, {}), ctx)).toEqual({
-        ok: false,
-        error_reason: 'invalid_output',
-      });
-    },
-  );
+    expect(await executeJob(job(type as string, {}), ctx)).toEqual({
+      ok: false,
+      error_reason: 'invalid_output',
+    });
+  });
 
   it('reports a missing worktree as unknown', async () => {
     const ctx = await createContext();
 
     expect(
-      await executeJob(job('checks', { execution_id: 99, commands: ['true'] }), ctx),
+      await executeJob(
+        job('checks', {
+          execution_id: 99,
+          commands: [
+            'true',
+          ],
+        }),
+        ctx,
+      ),
     ).toMatchObject({
       ok: false,
       error_reason: 'unknown',
@@ -137,7 +204,9 @@ describe('prepare', () => {
     const { outcome, worktree } = await prepared();
 
     expect(outcome.ok).toBe(true);
-    expect(outcome.output).toMatchObject({ worktree });
+    expect(outcome.output).toMatchObject({
+      worktree,
+    });
     expect(await gitIn(worktree, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('mergewright/task-1');
   });
 
@@ -169,21 +238,36 @@ describe('prepare', () => {
       otherMachine,
     );
 
-    expect(again.output).toMatchObject({ head_sha: head });
-    expect(fresh.output).toMatchObject({ head_sha: head });
+    expect(again.output).toMatchObject({
+      head_sha: head,
+    });
+    expect(fresh.output).toMatchObject({
+      head_sha: head,
+    });
   });
 });
 
 describe('network commands', () => {
   it('run with a timeout and the cancel signal of the job', async () => {
-    const seen: { command: string; args: string[]; timeoutMs?: number; signal?: AbortSignal }[] =
-      [];
+    const seen: {
+      command: string;
+      args: string[];
+      timeoutMs?: number;
+      signal?: AbortSignal;
+    }[] = [];
     const recording: Exec = (command, args, options) => {
-      seen.push({ command, args, timeoutMs: options?.timeoutMs, signal: options?.signal });
+      seen.push({
+        command,
+        args,
+        timeoutMs: options?.timeoutMs,
+        signal: options?.signal,
+      });
 
       return exec(command, args, options);
     };
-    const { ctx, origin, worktree } = await prepared({ exec: recording });
+    const { ctx, origin, worktree } = await prepared({
+      exec: recording,
+    });
     await executeJob(
       job('prepare', {
         execution_id: 7,
@@ -195,18 +279,41 @@ describe('network commands', () => {
     );
     await writeFile(join(worktree, 'a.txt'), 'a');
     await executeJob(
-      job('publish', { execution_id: 7, base_branch: 'main', title: 'feat: a', body: 'b' }),
+      job('publish', {
+        execution_id: 7,
+        base_branch: 'main',
+        title: 'feat: a',
+        body: 'b',
+      }),
       ctx,
     );
 
     const remote = seen.filter(
       (call) =>
         call.command === 'git' &&
-        ['clone', 'fetch', 'push'].some((verb) => call.args.includes(verb)),
+        [
+          'clone',
+          'fetch',
+          'push',
+        ].some((verb) => call.args.includes(verb)),
     );
     expect(
-      remote.map((call) => call.args.find((arg) => ['clone', 'fetch', 'push'].includes(arg))),
-    ).toEqual(expect.arrayContaining(['clone', 'fetch', 'push']));
+      remote.map((call) =>
+        call.args.find((arg) =>
+          [
+            'clone',
+            'fetch',
+            'push',
+          ].includes(arg),
+        ),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'clone',
+        'fetch',
+        'push',
+      ]),
+    );
     for (const call of remote) {
       expect(call.timeoutMs).toBe(NETWORK_TIMEOUT_MS);
       expect(call.signal).toBe(ctx.signal);
@@ -227,7 +334,9 @@ describe('prepare after trouble', () => {
     const ctx = await createContext();
     const origin = await createOrigin();
     const repo = ctx.paths.repo(originUrl(origin));
-    await mkdir(join(repo, 'objects'), { recursive: true });
+    await mkdir(join(repo, 'objects'), {
+      recursive: true,
+    });
     await writeFile(join(repo, 'HEAD'), 'garbage');
 
     const outcome = await executeJob(prepareJob(origin), ctx);
@@ -245,7 +354,10 @@ describe('prepare after trouble', () => {
 
     const outcome = await executeJob(prepareJob(origin, 'mergewright/task-3', 8), ctx);
 
-    expect(outcome).toMatchObject({ ok: false, error_reason: 'unknown' });
+    expect(outcome).toMatchObject({
+      ok: false,
+      error_reason: 'unknown',
+    });
     expect(await gitIn(repo, 'config', 'marker.kept')).toBe('yes');
   });
 
@@ -255,13 +367,18 @@ describe('prepare after trouble', () => {
     await gitIn(worktree, 'add', '.');
     await gitIn(worktree, 'commit', '-m', 'local work');
     const lost = await gitIn(worktree, 'rev-parse', 'HEAD');
-    await rm(worktree, { recursive: true, force: true });
+    await rm(worktree, {
+      recursive: true,
+      force: true,
+    });
 
     const outcome = await executeJob(prepareJob(origin), ctx);
 
     expect(outcome.ok).toBe(true);
     expect(outcome.output).toMatchObject({
-      warnings: [expect.stringContaining('1 unpublished commit(s) of mergewright/task-1')],
+      warnings: [
+        expect.stringContaining('1 unpublished commit(s) of mergewright/task-1'),
+      ],
     });
     const repo = ctx.paths.repo(originUrl(origin));
     const backups = await gitIn(
@@ -338,10 +455,31 @@ describe('prepare with a stale worktree', () => {
     await gitIn(clone, 'commit', '-am', 'main changes README.md');
     await gitIn(clone, 'push', 'origin', 'main');
     await gitIn(worktree, 'fetch', 'origin');
-    const merge = await exec('git', ['merge', '--no-edit', 'origin/main'], { cwd: worktree });
+    const merge = await exec(
+      'git',
+      [
+        'merge',
+        '--no-edit',
+        'origin/main',
+      ],
+      {
+        cwd: worktree,
+      },
+    );
     await writeFile(join(worktree, 'loose.txt'), 'x');
     const mergeHead = () =>
-      exec('git', ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], { cwd: worktree });
+      exec(
+        'git',
+        [
+          'rev-parse',
+          '--verify',
+          '--quiet',
+          'MERGE_HEAD',
+        ],
+        {
+          cwd: worktree,
+        },
+      );
 
     expect(merge.exitCode).not.toBe(0);
     expect((await mergeHead()).exitCode).toBe(0);
@@ -357,7 +495,9 @@ describe('prepare with a stale worktree', () => {
     );
 
     expect(outcome.ok).toBe(true);
-    expect(outcome.output).toMatchObject({ head_sha: head });
+    expect(outcome.output).toMatchObject({
+      head_sha: head,
+    });
     expect((await mergeHead()).exitCode).not.toBe(0);
     expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
     expect(existsSync(join(worktree, 'loose.txt'))).toBe(false);
@@ -382,7 +522,9 @@ describe('prepare with a stale worktree', () => {
       ctx,
     );
 
-    expect(outcome.output).toMatchObject({ head_sha: head });
+    expect(outcome.output).toMatchObject({
+      head_sha: head,
+    });
     expect(ctx.lines.some((line) => line.includes('interrupted job'))).toBe(false);
     expect(ctx.lines).not.toContain('not a worktree of this runner; leaving it as it is');
   });
@@ -403,18 +545,30 @@ describe('checks', () => {
     const outcome = await executeJob(
       job('checks', {
         execution_id: 7,
-        commands: ['printf "\\033[31mred\\033[0m $NO_COLOR $FORCE_COLOR"'],
+        commands: [
+          'printf "\\033[31mred\\033[0m $NO_COLOR $FORCE_COLOR"',
+        ],
       }),
       ctx,
     );
 
     expect(outcome.output).toEqual({
-      results: [{ command: expect.any(String), exit_code: 0, output: 'red 1 0' }],
+      results: [
+        {
+          command: expect.any(String),
+          exit_code: 0,
+          output: 'red 1 0',
+        },
+      ],
     });
   });
 
   it('hands the commands a reduced environment, keeping the tools they need', async () => {
-    const secret = ['ghp', '_', 'x'.repeat(30)].join('');
+    const secret = [
+      'ghp',
+      '_',
+      'x'.repeat(30),
+    ].join('');
     process.env.MERGEWRIGHT_TEST_TOKEN = secret;
     process.env.MERGEWRIGHT_TEST_EXTRA = 'kept';
     process.env.MERGEWRIGHT_CHECKS_ENV = 'MERGEWRIGHT_TEST_EXTRA';
@@ -424,14 +578,23 @@ describe('checks', () => {
       const outcome = await executeJob(
         job('checks', {
           execution_id: 7,
-          commands: ['env', 'git --version', 'node --version'],
+          commands: [
+            'env',
+            'git --version',
+            'node --version',
+          ],
         }),
         ctx,
       );
 
       expect(outcome.ok).toBe(true);
-      const [env, gitVersion, nodeVersion] = (outcome.output as { results: { output: string }[] })
-        .results;
+      const [env, gitVersion, nodeVersion] = (
+        outcome.output as {
+          results: {
+            output: string;
+          }[];
+        }
+      ).results;
       expect(env?.output).not.toContain('MERGEWRIGHT_TEST_TOKEN');
       expect(env?.output).toContain('MERGEWRIGHT_TEST_EXTRA=kept');
       expect(env?.output).toContain(`HOME=${process.env.HOME}`);
@@ -460,7 +623,13 @@ describe('checks', () => {
       ctx,
     );
 
-    const [result] = (outcome.output as { results: { output: string }[] }).results;
+    const [result] = (
+      outcome.output as {
+        results: {
+          output: string;
+        }[];
+      }
+    ).results;
     expect(result?.output).not.toContain('aaaa');
     expect(result?.output).toBe('***\ndone');
   });
@@ -470,11 +639,23 @@ describe('checks', () => {
     const long = "echo start; head -c 30000 /dev/zero | tr '\\0' '.'; echo; echo end";
 
     const outcome = await executeJob(
-      job('checks', { execution_id: 7, commands: [long, `${long}; exit 1`] }),
+      job('checks', {
+        execution_id: 7,
+        commands: [
+          long,
+          `${long}; exit 1`,
+        ],
+      }),
       ctx,
     );
 
-    const [passed, failed] = (outcome.output as { results: { output: string }[] }).results;
+    const [passed, failed] = (
+      outcome.output as {
+        results: {
+          output: string;
+        }[];
+      }
+    ).results;
     expect(passed?.output).toHaveLength(20_000);
     expect(passed?.output).not.toContain('start');
     expect(failed?.output).toContain('start');
@@ -487,17 +668,36 @@ describe('checks', () => {
     const outcome = await executeJob(
       job('checks', {
         execution_id: 7,
-        commands: ['echo lint ok', 'echo broken >&2; exit 3', 'echo still runs'],
+        commands: [
+          'echo lint ok',
+          'echo broken >&2; exit 3',
+          'echo still runs',
+        ],
       }),
       ctx,
     );
 
-    expect(outcome).toMatchObject({ ok: false, error_reason: 'checks_failed' });
+    expect(outcome).toMatchObject({
+      ok: false,
+      error_reason: 'checks_failed',
+    });
     expect(outcome.output).toEqual({
       results: [
-        { command: 'echo lint ok', exit_code: 0, output: 'lint ok' },
-        { command: 'echo broken >&2; exit 3', exit_code: 3, output: 'broken' },
-        { command: 'echo still runs', exit_code: 0, output: 'still runs' },
+        {
+          command: 'echo lint ok',
+          exit_code: 0,
+          output: 'lint ok',
+        },
+        {
+          command: 'echo broken >&2; exit 3',
+          exit_code: 3,
+          output: 'broken',
+        },
+        {
+          command: 'echo still runs',
+          exit_code: 0,
+          output: 'still runs',
+        },
       ],
     });
   });
@@ -506,12 +706,28 @@ describe('checks', () => {
     const { ctx } = await prepared();
 
     expect(
-      await executeJob(job('checks', { execution_id: 7, commands: ['true'] }), ctx),
-    ).toMatchObject({ ok: true });
+      await executeJob(
+        job('checks', {
+          execution_id: 7,
+          commands: [
+            'true',
+          ],
+        }),
+        ctx,
+      ),
+    ).toMatchObject({
+      ok: true,
+    });
   });
 
   const runChecks = (ctx: Awaited<ReturnType<typeof createContext>>, payload: object) =>
-    executeJob(job('checks', { execution_id: 7, ...payload }), ctx);
+    executeJob(
+      job('checks', {
+        execution_id: 7,
+        ...payload,
+      }),
+      ctx,
+    );
   const tidy = 'printf "hello\\n" > new.txt';
   const tidyReadme = 'printf "# app formatted\\n" > README.md';
 
@@ -520,15 +736,38 @@ describe('checks', () => {
     await writeFile(join(worktree, 'new.txt'), 'hello   \n');
 
     const outcome = await runChecks(ctx, {
-      format_commands: [tidy],
-      commands: ['grep -qx hello new.txt'],
+      format_commands: [
+        tidy,
+      ],
+      commands: [
+        'grep -qx hello new.txt',
+      ],
     });
 
-    expect(outcome).toMatchObject({ ok: true, files_changed: ['new.txt'] });
+    expect(outcome).toMatchObject({
+      ok: true,
+      files_changed: [
+        'new.txt',
+      ],
+    });
     expect(outcome.output).toEqual({
-      results: [{ command: 'grep -qx hello new.txt', exit_code: 0, output: '' }],
-      formatted: ['new.txt'],
-      format_results: [{ command: tidy, exit_code: 0, output: '' }],
+      results: [
+        {
+          command: 'grep -qx hello new.txt',
+          exit_code: 0,
+          output: '',
+        },
+      ],
+      formatted: [
+        'new.txt',
+      ],
+      format_results: [
+        {
+          command: tidy,
+          exit_code: 0,
+          output: '',
+        },
+      ],
     });
     expect(outcome.diff).toMatch(/^\+hello$/m);
     expect(ctx.lines).toContain('format commands changed 1 file(s)');
@@ -539,12 +778,26 @@ describe('checks', () => {
     await writeFile(join(worktree, 'new.txt'), 'hello\n');
 
     const outcome = await runChecks(ctx, {
-      format_commands: [tidyReadme],
-      commands: ['true'],
+      format_commands: [
+        tidyReadme,
+      ],
+      commands: [
+        'true',
+      ],
     });
 
-    expect(outcome).toMatchObject({ ok: true, files_changed: ['README.md', 'new.txt'] });
-    expect(outcome.output).toMatchObject({ formatted: ['README.md'] });
+    expect(outcome).toMatchObject({
+      ok: true,
+      files_changed: [
+        'README.md',
+        'new.txt',
+      ],
+    });
+    expect(outcome.output).toMatchObject({
+      formatted: [
+        'README.md',
+      ],
+    });
     expect(outcome.diff).toContain('+# app formatted');
   });
 
@@ -553,12 +806,18 @@ describe('checks', () => {
     await writeFile(join(worktree, 'new.txt'), 'hello\n');
 
     const outcome = await runChecks(ctx, {
-      format_commands: [tidy],
-      commands: ['true'],
+      format_commands: [
+        tidy,
+      ],
+      commands: [
+        'true',
+      ],
     });
 
     expect(outcome.ok).toBe(true);
-    expect(outcome.output).toMatchObject({ formatted: [] });
+    expect(outcome.output).toMatchObject({
+      formatted: [],
+    });
     expect(outcome.files_changed).toBeUndefined();
     expect(outcome.diff).toBeUndefined();
   });
@@ -568,14 +827,24 @@ describe('checks', () => {
     const failing = 'echo cannot fix >&2; exit 2';
 
     const outcome = await runChecks(ctx, {
-      format_commands: [failing],
-      commands: ['true'],
+      format_commands: [
+        failing,
+      ],
+      commands: [
+        'true',
+      ],
     });
 
     expect(outcome.ok).toBe(true);
     expect(outcome.output).toMatchObject({
       formatted: [],
-      format_results: [{ command: failing, exit_code: 2, output: 'cannot fix' }],
+      format_results: [
+        {
+          command: failing,
+          exit_code: 2,
+          output: 'cannot fix',
+        },
+      ],
     });
   });
 
@@ -584,18 +853,32 @@ describe('checks', () => {
     await writeFile(join(worktree, 'new.txt'), 'hello   \n');
 
     const outcome = await runChecks(ctx, {
-      format_commands: [tidy],
-      commands: ['echo broken; exit 1'],
+      format_commands: [
+        tidy,
+      ],
+      commands: [
+        'echo broken; exit 1',
+      ],
     });
 
     expect(outcome).toMatchObject({
       ok: false,
       error_reason: 'checks_failed',
-      files_changed: ['new.txt'],
+      files_changed: [
+        'new.txt',
+      ],
     });
     expect(outcome.output).toMatchObject({
-      results: [{ command: 'echo broken; exit 1', exit_code: 1, output: 'broken' }],
-      formatted: ['new.txt'],
+      results: [
+        {
+          command: 'echo broken; exit 1',
+          exit_code: 1,
+          output: 'broken',
+        },
+      ],
+      formatted: [
+        'new.txt',
+      ],
     });
     expect(outcome.diff).toMatch(/^\+hello$/m);
   });
@@ -608,13 +891,27 @@ describe('checks', () => {
     await gitIn(worktree, 'commit', '-m', 'work');
 
     const outcome = await runChecks(ctx, {
-      format_commands: [tidyReadme],
-      commands: ['true'],
+      format_commands: [
+        tidyReadme,
+      ],
+      commands: [
+        'true',
+      ],
       base_ref: base,
     });
 
-    expect(outcome).toMatchObject({ ok: true, files_changed: ['README.md', 'a.txt'] });
-    expect(outcome.output).toMatchObject({ formatted: ['README.md'] });
+    expect(outcome).toMatchObject({
+      ok: true,
+      files_changed: [
+        'README.md',
+        'a.txt',
+      ],
+    });
+    expect(outcome.output).toMatchObject({
+      formatted: [
+        'README.md',
+      ],
+    });
     expect(outcome.diff).toMatch(/^\+a$/m);
     expect(outcome.diff).toContain('+# app formatted');
   });
@@ -623,11 +920,24 @@ describe('checks', () => {
     const { ctx, worktree } = await prepared();
     await writeFile(join(worktree, 'new.txt'), 'hello   \n');
 
-    const outcome = await runChecks(ctx, { commands: ['true'], base_ref: 'HEAD' });
+    const outcome = await runChecks(ctx, {
+      commands: [
+        'true',
+      ],
+      base_ref: 'HEAD',
+    });
 
     expect(outcome).toEqual({
       ok: true,
-      output: { results: [{ command: 'true', exit_code: 0, output: '' }] },
+      output: {
+        results: [
+          {
+            command: 'true',
+            exit_code: 0,
+            output: '',
+          },
+        ],
+      },
     });
   });
 });
@@ -640,7 +950,12 @@ describe('agent', () => {
       return {
         status: 'completed',
         text,
-        tokens: { in: 120, cacheWrite: 10, cacheRead: 500, out: 30 },
+        tokens: {
+          in: 120,
+          cacheWrite: 10,
+          cacheRead: 500,
+          out: 30,
+        },
       };
     };
 
@@ -650,14 +965,25 @@ describe('agent', () => {
     });
 
     const outcome = await executeJob(
-      job('agent', { execution_id: 7, prompt: 'do it', tools: ['Edit'], max_tokens: 1000 }),
+      job('agent', {
+        execution_id: 7,
+        prompt: 'do it',
+        tools: [
+          'Edit',
+        ],
+        max_tokens: 1000,
+      }),
       ctx,
     );
 
     expect(outcome).toMatchObject({
       ok: true,
-      output: { approved: true },
-      files_changed: ['new.txt'],
+      output: {
+        approved: true,
+      },
+      files_changed: [
+        'new.txt',
+      ],
       tokens_in: 120,
       tokens_cache_write: 10,
       tokens_cache_read: 500,
@@ -673,39 +999,73 @@ describe('agent', () => {
       return {
         status: 'completed',
         text: '{}',
-        tokens: { in: 1, cacheWrite: 0, cacheRead: 0, out: 1 },
+        tokens: {
+          in: 1,
+          cacheWrite: 0,
+          cacheRead: 0,
+          out: 1,
+        },
       };
     };
-    const { ctx } = await prepared({ runClaude: huge });
+    const { ctx } = await prepared({
+      runClaude: huge,
+    });
 
     const outcome = await executeJob(
-      job('agent', { execution_id: 7, prompt: 'x', tools: ['Edit'], max_tokens: 1000 }),
+      job('agent', {
+        execution_id: 7,
+        prompt: 'x',
+        tools: [
+          'Edit',
+        ],
+        max_tokens: 1000,
+      }),
       ctx,
     );
 
     expect(outcome.ok).toBe(true);
     expect(outcome.diff?.length).toBeLessThan(MAX_DIFF_CHARS + 200);
     expect(outcome.diff).toContain('[diff truncated');
-    expect(outcome.files_changed).toEqual(['huge.txt']);
+    expect(outcome.files_changed).toEqual([
+      'huge.txt',
+    ]);
   });
 
-  it.each([['Bash'], ['WebFetch'], ['Read', 'Bash'], ['mcp__x__y']])(
-    'refuses the tools %s without running the agent',
-    async (...tools) => {
-      const { ctx } = await prepared();
+  it.each([
+    [
+      'Bash',
+    ],
+    [
+      'WebFetch',
+    ],
+    [
+      'Read',
+      'Bash',
+    ],
+    [
+      'mcp__x__y',
+    ],
+  ])('refuses the tools %s without running the agent', async (...tools) => {
+    const { ctx } = await prepared();
 
-      const outcome = await executeJob(
-        job('agent', { execution_id: 7, prompt: 'x', tools, max_tokens: 1000 }),
-        ctx,
-      );
+    const outcome = await executeJob(
+      job('agent', {
+        execution_id: 7,
+        prompt: 'x',
+        tools,
+        max_tokens: 1000,
+      }),
+      ctx,
+    );
 
-      expect(outcome).toMatchObject({
-        ok: false,
-        error_reason: 'invalid_output',
-        output: { message: expect.stringContaining(tools.at(-1) as string) },
-      });
-    },
-  );
+    expect(outcome).toMatchObject({
+      ok: false,
+      error_reason: 'invalid_output',
+      output: {
+        message: expect.stringContaining(tools.at(-1) as string),
+      },
+    });
+  });
 
   it('returns a diff longer than the output tail from its start', async () => {
     const writingClaude: RunClaude = async (request) => {
@@ -713,13 +1073,27 @@ describe('agent', () => {
       return {
         status: 'completed',
         text: '{}',
-        tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+        tokens: {
+          in: 0,
+          cacheWrite: 0,
+          cacheRead: 0,
+          out: 0,
+        },
       };
     };
-    const { ctx } = await prepared({ runClaude: writingClaude });
+    const { ctx } = await prepared({
+      runClaude: writingClaude,
+    });
 
     const outcome = await executeJob(
-      job('agent', { execution_id: 7, prompt: 'do it', tools: ['Edit'], max_tokens: 1000 }),
+      job('agent', {
+        execution_id: 7,
+        prompt: 'do it',
+        tools: [
+          'Edit',
+        ],
+        max_tokens: 1000,
+      }),
       ctx,
     );
 
@@ -728,7 +1102,9 @@ describe('agent', () => {
   });
 
   it('resets the worktree to base_ref before running', async () => {
-    const { ctx, worktree } = await prepared({ runClaude: editingClaude('{}') });
+    const { ctx, worktree } = await prepared({
+      runClaude: editingClaude('{}'),
+    });
     const base = await gitIn(worktree, 'rev-parse', 'HEAD');
     await writeFile(join(worktree, 'leftover.txt'), 'old attempt');
 
@@ -736,14 +1112,18 @@ describe('agent', () => {
       job('agent', {
         execution_id: 7,
         prompt: 'retry',
-        tools: ['Edit'],
+        tools: [
+          'Edit',
+        ],
         max_tokens: 1000,
         base_ref: base,
       }),
       ctx,
     );
 
-    expect(outcome.files_changed).toEqual(['new.txt']);
+    expect(outcome.files_changed).toEqual([
+      'new.txt',
+    ]);
   });
 
   describe('what the agent may change', () => {
@@ -751,23 +1131,36 @@ describe('agent', () => {
       (files: Record<string, string>): RunClaude =>
       async (request) => {
         for (const [path, content] of Object.entries(files)) {
-          await mkdir(dirname(join(request.cwd, path)), { recursive: true });
+          await mkdir(dirname(join(request.cwd, path)), {
+            recursive: true,
+          });
           await writeFile(join(request.cwd, path), content);
         }
 
         return {
           status: 'completed',
           text: '{}',
-          tokens: { in: 1, cacheWrite: 0, cacheRead: 0, out: 1 },
+          tokens: {
+            in: 1,
+            cacheWrite: 0,
+            cacheRead: 0,
+            out: 1,
+          },
         };
       };
     const run = (allow?: string[]) =>
       job('agent', {
         execution_id: 7,
         prompt: 'x',
-        tools: ['Edit'],
+        tools: [
+          'Edit',
+        ],
         max_tokens: 1000,
-        ...(allow === undefined ? {} : { allow }),
+        ...(allow === undefined
+          ? {}
+          : {
+              allow,
+            }),
       });
 
     it('hands the list to Claude Code', async () => {
@@ -778,55 +1171,107 @@ describe('agent', () => {
         return {
           status: 'completed',
           text: '{}',
-          tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+          tokens: {
+            in: 0,
+            cacheWrite: 0,
+            cacheRead: 0,
+            out: 0,
+          },
         };
       };
-      const { ctx } = await prepared({ runClaude: spy });
+      const { ctx } = await prepared({
+        runClaude: spy,
+      });
 
-      await executeJob(run(['src/**']), ctx);
+      await executeJob(
+        run([
+          'src/**',
+        ]),
+        ctx,
+      );
 
-      expect(seen).toEqual(['src/**']);
+      expect(seen).toEqual([
+        'src/**',
+      ]);
     });
 
     it('accepts changes covered by the list', async () => {
       const { ctx } = await prepared({
-        runClaude: writing({ 'src/a.ts': 'a', 'docs/x/b.md': 'b' }),
+        runClaude: writing({
+          'src/a.ts': 'a',
+          'docs/x/b.md': 'b',
+        }),
       });
 
-      const outcome = await executeJob(run(['src/**', 'docs/**/*.md']), ctx);
+      const outcome = await executeJob(
+        run([
+          'src/**',
+          'docs/**/*.md',
+        ]),
+        ctx,
+      );
 
       expect(outcome.ok).toBe(true);
-      expect(outcome.files_changed).toEqual(['docs/x/b.md', 'src/a.ts']);
+      expect(outcome.files_changed).toEqual([
+        'docs/x/b.md',
+        'src/a.ts',
+      ]);
     });
 
     it('fails as scope_violation, with the paths, when a change is outside the list', async () => {
       const { ctx } = await prepared({
-        runClaude: writing({ 'src/a.ts': 'a', 'package.json': '{}', 'src/deep/b.ts': 'b' }),
+        runClaude: writing({
+          'src/a.ts': 'a',
+          'package.json': '{}',
+          'src/deep/b.ts': 'b',
+        }),
       });
 
-      const outcome = await executeJob(run(['src/*.ts']), ctx);
+      const outcome = await executeJob(
+        run([
+          'src/*.ts',
+        ]),
+        ctx,
+      );
 
       expect(outcome).toMatchObject({
         ok: false,
         error_reason: 'scope_violation',
-        output: { paths: ['package.json', 'src/deep/b.ts'] },
+        output: {
+          paths: [
+            'package.json',
+            'src/deep/b.ts',
+          ],
+        },
         tokens_in: 1,
       });
       expect(ctx.lines.join('\n')).toContain('package.json');
     });
 
     it('denies everything when the list is empty', async () => {
-      const { ctx } = await prepared({ runClaude: writing({ 'src/a.ts': 'a' }) });
+      const { ctx } = await prepared({
+        runClaude: writing({
+          'src/a.ts': 'a',
+        }),
+      });
 
       expect(await executeJob(run([]), ctx)).toMatchObject({
         ok: false,
         error_reason: 'scope_violation',
-        output: { paths: ['src/a.ts'] },
+        output: {
+          paths: [
+            'src/a.ts',
+          ],
+        },
       });
     });
 
     it('leaves the list out of it when the job has none', async () => {
-      const { ctx } = await prepared({ runClaude: writing({ 'anything.txt': 'a' }) });
+      const { ctx } = await prepared({
+        runClaude: writing({
+          'anything.txt': 'a',
+        }),
+      });
 
       expect((await executeJob(run(), ctx)).ok).toBe(true);
     });
@@ -839,15 +1284,33 @@ describe('agent', () => {
         return {
           status: 'completed',
           text: '{}',
-          tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+          tokens: {
+            in: 0,
+            cacheWrite: 0,
+            cacheRead: 0,
+            out: 0,
+          },
         };
       };
-      const { ctx } = await prepared({ runClaude: linking });
+      const { ctx } = await prepared({
+        runClaude: linking,
+      });
 
-      expect(await executeJob(run(['**']), ctx)).toMatchObject({
+      expect(
+        await executeJob(
+          run([
+            '**',
+          ]),
+          ctx,
+        ),
+      ).toMatchObject({
         ok: false,
         error_reason: 'scope_violation',
-        output: { paths: ['src-link'] },
+        output: {
+          paths: [
+            'src-link',
+          ],
+        },
       });
     });
 
@@ -859,10 +1322,17 @@ describe('agent', () => {
         return {
           status: 'completed',
           text: '{}',
-          tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+          tokens: {
+            in: 0,
+            cacheWrite: 0,
+            cacheRead: 0,
+            out: 0,
+          },
         };
       };
-      const { ctx } = await prepared({ runClaude: linking });
+      const { ctx } = await prepared({
+        runClaude: linking,
+      });
 
       expect(await executeJob(run(), ctx)).toMatchObject({
         ok: false,
@@ -877,44 +1347,102 @@ describe('agent', () => {
         return {
           status: 'completed',
           text: '{}',
-          tokens: { in: 0, cacheWrite: 0, cacheRead: 0, out: 0 },
+          tokens: {
+            in: 0,
+            cacheWrite: 0,
+            cacheRead: 0,
+            out: 0,
+          },
         };
       };
-      const { ctx } = await prepared({ runClaude: linking });
+      const { ctx } = await prepared({
+        runClaude: linking,
+      });
 
-      expect((await executeJob(run(['*-link']), ctx)).ok).toBe(true);
+      expect(
+        (
+          await executeJob(
+            run([
+              '*-link',
+            ]),
+            ctx,
+          )
+        ).ok,
+      ).toBe(true);
     });
   });
 
   it('fails as invalid_output when the agent does not end with JSON', async () => {
-    const { ctx } = await prepared({ runClaude: editingClaude('All done!') });
+    const { ctx } = await prepared({
+      runClaude: editingClaude('All done!'),
+    });
 
     expect(
       await executeJob(
-        job('agent', { execution_id: 7, prompt: 'x', tools: ['Edit'], max_tokens: 10 }),
+        job('agent', {
+          execution_id: 7,
+          prompt: 'x',
+          tools: [
+            'Edit',
+          ],
+          max_tokens: 10,
+        }),
         ctx,
       ),
-    ).toMatchObject({ ok: false, error_reason: 'invalid_output', tokens_in: 120 });
+    ).toMatchObject({
+      ok: false,
+      error_reason: 'invalid_output',
+      tokens_in: 120,
+    });
   });
 
   const tools = [
-    { name: 'Read', calls: 3, errors: 0, error_messages: [] },
-    { name: 'Edit', calls: 2, errors: 1, error_messages: ['String to replace not found'] },
+    {
+      name: 'Read',
+      calls: 3,
+      errors: 0,
+      error_messages: [],
+    },
+    {
+      name: 'Edit',
+      calls: 2,
+      errors: 1,
+      error_messages: [
+        'String to replace not found',
+      ],
+    },
   ];
   const withTools =
     (run: RunClaude): RunClaude =>
-    async (request) => ({ ...(await run(request)), tools });
+    async (request) => ({
+      ...(await run(request)),
+      tools,
+    });
   const agentJob = () =>
-    job('agent', { execution_id: 7, prompt: 'x', tools: ['Edit'], max_tokens: 1000 });
+    job('agent', {
+      execution_id: 7,
+      prompt: 'x',
+      tools: [
+        'Edit',
+      ],
+      max_tokens: 1000,
+    });
 
   it('returns the tools the agent used and their errors', async () => {
-    const { ctx } = await prepared({ runClaude: withTools(editingClaude('{"approved": true}')) });
+    const { ctx } = await prepared({
+      runClaude: withTools(editingClaude('{"approved": true}')),
+    });
 
-    expect(await executeJob(agentJob(), ctx)).toMatchObject({ ok: true, tools });
+    expect(await executeJob(agentJob(), ctx)).toMatchObject({
+      ok: true,
+      tools,
+    });
   });
 
   it('returns the tools also when the agent does not end with JSON', async () => {
-    const { ctx } = await prepared({ runClaude: withTools(editingClaude('All done!')) });
+    const { ctx } = await prepared({
+      runClaude: withTools(editingClaude('All done!')),
+    });
 
     expect(await executeJob(agentJob(), ctx)).toMatchObject({
       ok: false,
@@ -928,7 +1456,12 @@ describe('agent', () => {
       runClaude: async () => ({
         status: 'failed',
         message: 'crashed',
-        tokens: { in: 1, cacheWrite: 0, cacheRead: 0, out: 0 },
+        tokens: {
+          in: 1,
+          cacheWrite: 0,
+          cacheRead: 0,
+          out: 0,
+        },
         tools,
       }),
     });
@@ -941,7 +1474,9 @@ describe('agent', () => {
   });
 
   it('leaves the tools out when the agent used none', async () => {
-    const { ctx } = await prepared({ runClaude: editingClaude('{}') });
+    const { ctx } = await prepared({
+      runClaude: editingClaude('{}'),
+    });
 
     expect(await executeJob(agentJob(), ctx)).not.toHaveProperty('tools');
   });
@@ -951,13 +1486,25 @@ describe('agent', () => {
       runClaude: async () => ({
         status: 'budget_exceeded',
         message: 'over',
-        tokens: { in: 900, cacheWrite: 0, cacheRead: 0, out: 200 },
+        tokens: {
+          in: 900,
+          cacheWrite: 0,
+          cacheRead: 0,
+          out: 200,
+        },
       }),
     });
 
     expect(
       await executeJob(
-        job('agent', { execution_id: 7, prompt: 'x', tools: ['Edit'], max_tokens: 1000 }),
+        job('agent', {
+          execution_id: 7,
+          prompt: 'x',
+          tools: [
+            'Edit',
+          ],
+          max_tokens: 1000,
+        }),
         ctx,
       ),
     ).toEqual({
@@ -973,15 +1520,38 @@ describe('agent', () => {
 
 describe('parseAgentJson', () => {
   it.each([
-    ['{"a":1}', { a: 1 }],
-    ['Here it is:\n```json\n{"a":1}\n```', { a: 1 }],
+    [
+      '{"a":1}',
+      {
+        a: 1,
+      },
+    ],
+    [
+      'Here it is:\n```json\n{"a":1}\n```',
+      {
+        a: 1,
+      },
+    ],
     [
       '```json\n{"plan_md":"run:\\n```ts\\nfoo();\\n```\\ndone"}\n```',
-      { plan_md: 'run:\n```ts\nfoo();\n```\ndone' },
+      {
+        plan_md: 'run:\n```ts\nfoo();\n```\ndone',
+      },
     ],
-    ['Done. {"a":1}', { a: 1 }],
-    ['[1,2]', null],
-    ['not json', null],
+    [
+      'Done. {"a":1}',
+      {
+        a: 1,
+      },
+    ],
+    [
+      '[1,2]',
+      null,
+    ],
+    [
+      'not json',
+      null,
+    ],
   ])('parses %j', (text, expected) => {
     expect(parseAgentJson(text)).toEqual(expected);
   });
@@ -1000,19 +1570,35 @@ describe('publish', () => {
     const exec = withFakeGh(
       (args) =>
         args[1] === 'list'
-          ? { exitCode: 0, output: '' }
-          : { exitCode: 0, output: 'https://github.test/pr/1' },
+          ? {
+              exitCode: 0,
+              output: '',
+            }
+          : {
+              exitCode: 0,
+              output: 'https://github.test/pr/1',
+            },
       calls,
     );
-    const { ctx, origin, worktree } = await prepared({ exec });
+    const { ctx, origin, worktree } = await prepared({
+      exec,
+    });
     await writeFile(join(worktree, 'feature.txt'), 'x');
 
     const outcome = await executeJob(
-      job('publish', { ...payload, comment: 'Ready for review' }),
+      job('publish', {
+        ...payload,
+        comment: 'Ready for review',
+      }),
       ctx,
     );
 
-    expect(outcome).toMatchObject({ ok: true, output: { pr_url: 'https://github.test/pr/1' } });
+    expect(outcome).toMatchObject({
+      ok: true,
+      output: {
+        pr_url: 'https://github.test/pr/1',
+      },
+    });
     expect(await gitIn(origin, 'log', '-1', '--format=%s', 'mergewright/task-1')).toBe(
       'feat: add file',
     );
@@ -1022,37 +1608,74 @@ describe('publish', () => {
       'pr comment',
     ]);
     expect(calls[0]).toEqual(
-      expect.arrayContaining(['--head', 'mergewright/task-1', '--state', 'open']),
+      expect.arrayContaining([
+        '--head',
+        'mergewright/task-1',
+        '--state',
+        'open',
+      ]),
     );
-    expect(calls[1]).toEqual(expect.arrayContaining(['--base', 'main']));
+    expect(calls[1]).toEqual(
+      expect.arrayContaining([
+        '--base',
+        'main',
+      ]),
+    );
     expect(calls[1]).not.toContain('--draft');
   });
 
   it('edits the open pull request of the branch and skips the commit when nothing changed', async () => {
     const calls: string[][] = [];
-    const exec = withFakeGh(() => ({ exitCode: 0, output: 'https://github.test/pr/9' }), calls);
-    const { ctx, worktree } = await prepared({ exec });
+    const exec = withFakeGh(
+      () => ({
+        exitCode: 0,
+        output: 'https://github.test/pr/9',
+      }),
+      calls,
+    );
+    const { ctx, worktree } = await prepared({
+      exec,
+    });
     const head = await gitIn(worktree, 'rev-parse', 'HEAD');
 
     const outcome = await executeJob(job('publish', payload), ctx);
 
     expect(outcome).toMatchObject({
       ok: true,
-      output: { pr_url: 'https://github.test/pr/9', head_sha: head },
+      output: {
+        pr_url: 'https://github.test/pr/9',
+        head_sha: head,
+      },
     });
-    expect(calls.map((args) => args.slice(0, 2).join(' '))).toEqual(['pr list', 'pr edit']);
+    expect(calls.map((args) => args.slice(0, 2).join(' '))).toEqual([
+      'pr list',
+      'pr edit',
+    ]);
   });
 
   it('writes the given files before the commit', async () => {
     const exec = withFakeGh((args) =>
       args[1] === 'list'
-        ? { exitCode: 0, output: '' }
-        : { exitCode: 0, output: 'https://github.test/pr/2' },
+        ? {
+            exitCode: 0,
+            output: '',
+          }
+        : {
+            exitCode: 0,
+            output: 'https://github.test/pr/2',
+          },
     );
-    const { ctx, origin } = await prepared({ exec });
+    const { ctx, origin } = await prepared({
+      exec,
+    });
 
     const outcome = await executeJob(
-      job('publish', { ...payload, files: { '.mergewright/plans/T-1.md': '# Plan\n' } }),
+      job('publish', {
+        ...payload,
+        files: {
+          '.mergewright/plans/T-1.md': '# Plan\n',
+        },
+      }),
       ctx,
     );
 
@@ -1062,10 +1685,27 @@ describe('publish', () => {
     );
   });
 
-  it.each([['../outside.md'], ['/etc/passwd']])('refuses to write %s', async (path) => {
+  it.each([
+    [
+      '../outside.md',
+    ],
+    [
+      '/etc/passwd',
+    ],
+  ])('refuses to write %s', async (path) => {
     const ctx = await createContext();
 
-    expect(await executeJob(job('publish', { ...payload, files: { [path]: 'x' } }), ctx)).toEqual({
+    expect(
+      await executeJob(
+        job('publish', {
+          ...payload,
+          files: {
+            [path]: 'x',
+          },
+        }),
+        ctx,
+      ),
+    ).toEqual({
       ok: false,
       error_reason: 'invalid_output',
     });
@@ -1073,27 +1713,55 @@ describe('publish', () => {
 
   it('refuses to write through a symlink that points outside the worktree', async () => {
     const { ctx, worktree } = await prepared({
-      exec: withFakeGh(() => ({ exitCode: 0, output: '' })),
+      exec: withFakeGh(() => ({
+        exitCode: 0,
+        output: '',
+      })),
     });
     const outside = await tempDir('mergewright-outside-');
     await symlink(outside, join(worktree, 'link'));
     await symlink(join(outside, 'target.md'), join(worktree, 'file-link.md'));
 
-    for (const path of ['link/stolen.md', 'link/new/stolen.md', 'file-link.md']) {
-      const outcome = await executeJob(job('publish', { ...payload, files: { [path]: 'x' } }), ctx);
+    for (const path of [
+      'link/stolen.md',
+      'link/new/stolen.md',
+      'file-link.md',
+    ]) {
+      const outcome = await executeJob(
+        job('publish', {
+          ...payload,
+          files: {
+            [path]: 'x',
+          },
+        }),
+        ctx,
+      );
 
-      expect(outcome).toMatchObject({ ok: false, error_reason: 'invalid_output' });
+      expect(outcome).toMatchObject({
+        ok: false,
+        error_reason: 'invalid_output',
+      });
     }
     expect(await readdir(outside)).toEqual([]);
   });
 
   it('reports a commit refused by a hook as commit_rejected, without pushing', async () => {
     const calls: string[][] = [];
-    const exec = withFakeGh(() => ({ exitCode: 0, output: '' }), calls);
-    const { ctx, origin, worktree } = await prepared({ exec });
+    const exec = withFakeGh(
+      () => ({
+        exitCode: 0,
+        output: '',
+      }),
+      calls,
+    );
+    const { ctx, origin, worktree } = await prepared({
+      exec,
+    });
     await writeFile(join(worktree, 'feature.txt'), 'x');
     const hook = join(worktree, '.git-hooks');
-    await mkdir(hook, { recursive: true });
+    await mkdir(hook, {
+      recursive: true,
+    });
     await writeFile(
       join(hook, 'commit-msg'),
       '#!/bin/sh\necho "subject must be type: subject"\nexit 1\n',
@@ -1108,7 +1776,9 @@ describe('publish', () => {
     expect(outcome).toMatchObject({
       ok: false,
       error_reason: 'commit_rejected',
-      output: { message: expect.stringContaining('subject must be type: subject') },
+      output: {
+        message: expect.stringContaining('subject must be type: subject'),
+      },
     });
     expect(calls).toEqual([]);
     expect(await gitIn(origin, 'branch', '--list', 'mergewright/task-1')).toBe('');
@@ -1116,13 +1786,30 @@ describe('publish', () => {
 
   it('refuses to publish from the base branch or a detached HEAD, without pushing', async () => {
     const calls: string[][] = [];
-    const exec = withFakeGh(() => ({ exitCode: 0, output: '' }), calls);
-    const { ctx, origin, worktree } = await prepared({ exec });
+    const exec = withFakeGh(
+      () => ({
+        exitCode: 0,
+        output: '',
+      }),
+      calls,
+    );
+    const { ctx, origin, worktree } = await prepared({
+      exec,
+    });
     await writeFile(join(worktree, 'feature.txt'), 'x');
 
     expect(
-      await executeJob(job('publish', { ...payload, base_branch: 'mergewright/task-1' }), ctx),
-    ).toMatchObject({ ok: false, error_reason: 'invalid_output' });
+      await executeJob(
+        job('publish', {
+          ...payload,
+          base_branch: 'mergewright/task-1',
+        }),
+        ctx,
+      ),
+    ).toMatchObject({
+      ok: false,
+      error_reason: 'invalid_output',
+    });
 
     await gitIn(worktree, 'checkout', '--detach');
     expect(await executeJob(job('publish', payload), ctx)).toMatchObject({
@@ -1136,10 +1823,22 @@ describe('publish', () => {
 
   it('refuses to commit a new file that holds a secret, without repeating it', async () => {
     const calls: string[][] = [];
-    const exec = withFakeGh(() => ({ exitCode: 0, output: '' }), calls);
-    const { ctx, origin, worktree } = await prepared({ exec });
+    const exec = withFakeGh(
+      () => ({
+        exitCode: 0,
+        output: '',
+      }),
+      calls,
+    );
+    const { ctx, origin, worktree } = await prepared({
+      exec,
+    });
     // Built in pieces so the pre-push scan does not flag this file.
-    const token = ['ghp', '_', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('');
+    const token = [
+      'ghp',
+      '_',
+      'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8',
+    ].join('');
     await writeFile(join(worktree, 'notes.md'), `deploy with ${token}\n`);
     await writeFile(join(worktree, '.env'), 'APP_KEY=base64:abc\n');
     await writeFile(join(worktree, '.env.example'), 'APP_KEY=\n');
@@ -1150,7 +1849,9 @@ describe('publish', () => {
     expect(outcome).toMatchObject({
       ok: false,
       error_reason: 'invalid_output',
-      output: { message: expect.stringContaining('notes.md') },
+      output: {
+        message: expect.stringContaining('notes.md'),
+      },
     });
     expect(JSON.stringify(outcome)).not.toContain(token);
     expect(JSON.stringify(outcome)).toContain('.env,');
@@ -1163,9 +1864,19 @@ describe('publish', () => {
 
   it('reports a failing gh as host_error', async () => {
     const exec = withFakeGh((args) =>
-      args[1] === 'list' ? { exitCode: 0, output: '' } : { exitCode: 1, output: 'HTTP 403' },
+      args[1] === 'list'
+        ? {
+            exitCode: 0,
+            output: '',
+          }
+        : {
+            exitCode: 1,
+            output: 'HTTP 403',
+          },
     );
-    const { ctx } = await prepared({ exec });
+    const { ctx } = await prepared({
+      exec,
+    });
 
     expect(await executeJob(job('publish', payload), ctx)).toEqual({
       ok: false,

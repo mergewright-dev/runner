@@ -33,7 +33,9 @@ export const createUsageTracker = (runClaude: RunClaude): UsageTracker => {
         const outcome = await tracked({
           cwd,
           prompt: 'Reply with: ok',
-          tools: ['Read'],
+          tools: [
+            'Read',
+          ],
           maxTokens: 50_000,
           signal,
           onLine: () => {},
@@ -41,7 +43,10 @@ export const createUsageTracker = (runClaude: RunClaude): UsageTracker => {
 
         return outcome.usage ?? null;
       } finally {
-        await rm(cwd, { recursive: true, force: true });
+        await rm(cwd, {
+          recursive: true,
+          force: true,
+        });
       }
     },
   };

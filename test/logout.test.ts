@@ -16,19 +16,26 @@ describe('logout', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const dir = await tempDir();
     const paths = createPaths(dir);
-    await writeConfig(paths.config, { url: 'https://mergewright.test', token: '1|secret' });
+    await writeConfig(paths.config, {
+      url: 'https://mergewright.test',
+      token: '1|secret',
+    });
     const markers = [
       join(dir, 'repos', 'abc', 'marker'),
       join(dir, 'worktrees', 'x', '1', 'marker'),
     ];
     for (const marker of markers) {
-      await mkdir(join(marker, '..'), { recursive: true });
+      await mkdir(join(marker, '..'), {
+        recursive: true,
+      });
       await writeFile(marker, 'keep');
     }
 
     await logout(paths);
 
-    await expect(stat(paths.config)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(paths.config)).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
     for (const marker of markers) {
       expect((await stat(marker)).isFile()).toBe(true);
     }
@@ -48,11 +55,16 @@ describe('logout', () => {
     const dir = await tempDir();
     vi.stubEnv('MERGEWRIGHT_HOME', dir);
     const paths = createPaths();
-    await writeConfig(paths.config, { url: 'https://mergewright.test', token: '1|secret' });
+    await writeConfig(paths.config, {
+      url: 'https://mergewright.test',
+      token: '1|secret',
+    });
 
     await logout(paths);
 
     expect(paths.config.startsWith(dir)).toBe(true);
-    await expect(stat(join(dir, 'config.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(join(dir, 'config.json'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
   });
 });

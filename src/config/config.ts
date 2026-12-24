@@ -2,7 +2,11 @@ import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const LOCAL_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '[::1]',
+]);
 
 const isSecureUrl = (value: string): boolean => {
   const url = URL.canParse(value) ? new URL(value) : null;
@@ -52,7 +56,12 @@ export const isOwnerOnly = async (path: string): Promise<boolean> =>
 
 export const writeConfig = async (path: string, config: Config): Promise<void> => {
   const valid = configSchema.parse(config);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(path, `${JSON.stringify(valid, null, 2)}\n`, { mode: 0o600 });
+  await mkdir(dirname(path), {
+    recursive: true,
+    mode: 0o700,
+  });
+  await writeFile(path, `${JSON.stringify(valid, null, 2)}\n`, {
+    mode: 0o600,
+  });
   await chmod(path, 0o600);
 };

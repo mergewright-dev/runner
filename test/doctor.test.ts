@@ -8,7 +8,11 @@ import { tempDir } from './helpers.js';
 
 const minimum = Number(/(\d+)/.exec(nodeRequirement)?.[1]);
 
-const fakeExec: Exec = async () => ({ exitCode: 0, output: 'ok', timedOut: false });
+const fakeExec: Exec = async () => ({
+  exitCode: 0,
+  output: 'ok',
+  timedOut: false,
+});
 
 const nodeLine = async (nodeVersion: string) => {
   const lines: string[] = [];
@@ -19,7 +23,10 @@ const nodeLine = async (nodeVersion: string) => {
     nodeVersion,
   );
 
-  return { passed, line: lines.find((line) => line.includes(' node:')) };
+  return {
+    passed,
+    line: lines.find((line) => line.includes(' node:')),
+  };
 };
 
 describe('doctor node check', () => {
@@ -50,7 +57,10 @@ describe('doctor platform warning', () => {
       platform,
     );
 
-    return { passed, lines };
+    return {
+      passed,
+      lines,
+    };
   };
 
   it('warns on Windows without failing the check on its own', async () => {
@@ -60,14 +70,21 @@ describe('doctor platform warning', () => {
     expect(lines.filter((line) => line.startsWith('!'))).toHaveLength(1);
   });
 
-  it.each(['darwin', 'linux'] as const)('says nothing on %s', async (platform) => {
+  it.each([
+    'darwin',
+    'linux',
+  ] as const)('says nothing on %s', async (platform) => {
     const { lines } = await run(platform);
 
     expect(lines.some((line) => line.includes('platform'))).toBe(false);
   });
 });
 
-const ok = { exitCode: 0, output: 'ok', timedOut: false };
+const ok = {
+  exitCode: 0,
+  output: 'ok',
+  timedOut: false,
+};
 
 /** Runs the doctor against a fake backend answering `status`, with `exec` overridable per command line. */
 const runDoctor = async (
@@ -75,24 +92,35 @@ const runDoctor = async (
   exec: (line: string) => Partial<typeof ok> | undefined = () => undefined,
 ) => {
   const paths = createPaths(await tempDir());
-  await writeConfig(paths.config, { url: 'https://mergewright.test', token: 'tok' });
+  await writeConfig(paths.config, {
+    url: 'https://mergewright.test',
+    token: 'tok',
+  });
   const lines: string[] = [];
   const fetchImpl = (async () => {
     if (status === 'down') {
       throw new TypeError('fetch failed');
     }
 
-    return new Response(status === 200 ? '{"execution_ids":[]}' : '{}', { status });
+    return new Response(status === 200 ? '{"execution_ids":[]}' : '{}', {
+      status,
+    });
   }) as typeof fetch;
   const passed = await doctor(
     paths,
-    async (command, args) => ({ ...ok, ...exec(`${command} ${args.join(' ')}`) }),
+    async (command, args) => ({
+      ...ok,
+      ...exec(`${command} ${args.join(' ')}`),
+    }),
     (line) => lines.push(line),
     `${minimum}.1.0`,
     fetchImpl,
   );
 
-  return { passed, lines };
+  return {
+    passed,
+    lines,
+  };
 };
 
 describe('doctor environment checks', () => {
@@ -104,9 +132,17 @@ describe('doctor environment checks', () => {
     expect(lines).toContain('✓ claude login: logged in');
   });
 
-  it.each(['user.name', 'user.email'])('fails when git %s is not set', async (key) => {
+  it.each([
+    'user.name',
+    'user.email',
+  ])('fails when git %s is not set', async (key) => {
     const { passed, lines } = await runDoctor(200, (line) =>
-      line === `git config ${key}` ? { exitCode: 1, output: '' } : undefined,
+      line === `git config ${key}`
+        ? {
+            exitCode: 1,
+            output: '',
+          }
+        : undefined,
     );
 
     expect(passed).toBe(false);
@@ -115,7 +151,11 @@ describe('doctor environment checks', () => {
 
   it('fails when claude is not logged in', async () => {
     const { passed, lines } = await runDoctor(200, (line) =>
-      line === 'claude auth status' ? { exitCode: 1 } : undefined,
+      line === 'claude auth status'
+        ? {
+            exitCode: 1,
+          }
+        : undefined,
     );
 
     expect(passed).toBe(false);

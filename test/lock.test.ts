@@ -10,7 +10,11 @@ import { tempDir } from './helpers.js';
 const lockPath = async (): Promise<string> => join(await tempDir(), 'runner.lock');
 
 /** The PID of a process that already ended. */
-const deadPid = (): number => spawnSync(process.execPath, ['-e', '']).pid;
+const deadPid = (): number =>
+  spawnSync(process.execPath, [
+    '-e',
+    '',
+  ]).pid;
 
 /** The process that started the tests: alive for as long as they run, and not this process. */
 const livePid = process.ppid;
@@ -56,9 +60,18 @@ describe('acquireLock', () => {
   });
 
   it.each([
-    ['unreadable content', 'not a pid'],
-    ['an empty file', ''],
-    ['the PID of this same process', `${process.pid}\n`],
+    [
+      'unreadable content',
+      'not a pid',
+    ],
+    [
+      'an empty file',
+      '',
+    ],
+    [
+      'the PID of this same process',
+      `${process.pid}\n`,
+    ],
   ])('treats %s as a dead lock', async (_name, content) => {
     const path = await lockPath();
     await writeFile(path, content);

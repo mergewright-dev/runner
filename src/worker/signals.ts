@@ -1,7 +1,11 @@
 import { killActiveGroups } from '../tools/exec.js';
 
 /** What stops the runner: Ctrl+C, `docker stop` or systemd, and the terminal closing. */
-const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+const STOP_SIGNALS = [
+  'SIGINT',
+  'SIGTERM',
+  'SIGHUP',
+] as const;
 
 type Target = Pick<NodeJS.EventEmitter, 'on' | 'off'>;
 

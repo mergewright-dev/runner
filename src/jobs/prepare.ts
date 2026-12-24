@@ -14,9 +14,15 @@ export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise
 
   if (existsSync(repo) && !(await isRepository(ctx, repo))) {
     ctx.log(`${repo} is not a valid repository (an interrupted clone?); cloning again`);
-    await rm(repo, { recursive: true, force: true });
+    await rm(repo, {
+      recursive: true,
+      force: true,
+    });
     // Its worktrees pointed into the folder that is gone.
-    await rm(worktree, { recursive: true, force: true });
+    await rm(worktree, {
+      recursive: true,
+      force: true,
+    });
   }
 
   if (existsSync(repo)) {
@@ -24,10 +30,15 @@ export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise
     await gitRemote(ctx.exec, repo, ctx.signal, 'fetch', '--prune', '--', 'origin');
   } else {
     ctx.log(`cloning ${payload.repo_url}`);
-    await mkdir(dirname(repo), { recursive: true });
+    await mkdir(dirname(repo), {
+      recursive: true,
+    });
     // Into a folder of its own and renamed at the end: a clone that stops halfway never takes the place of the repository.
     const partial = `${repo}.cloning`;
-    await rm(partial, { recursive: true, force: true });
+    await rm(partial, {
+      recursive: true,
+      force: true,
+    });
     await gitRemote(
       ctx.exec,
       dirname(repo),
@@ -46,7 +57,10 @@ export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise
     (await git(ctx.exec, worktree, 'rev-parse', '--abbrev-ref', 'HEAD')) !== payload.branch
   ) {
     ctx.log(`worktree is on another branch; recreating it on ${payload.branch}`);
-    await rm(worktree, { recursive: true, force: true });
+    await rm(worktree, {
+      recursive: true,
+      force: true,
+    });
   }
 
   if (existsSync(worktree)) {
@@ -75,7 +89,9 @@ export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise
       ? remoteBranch
       : `origin/${payload.base_branch}`;
     ctx.log(`creating worktree on ${payload.branch} from ${start}`);
-    await mkdir(dirname(worktree), { recursive: true });
+    await mkdir(dirname(worktree), {
+      recursive: true,
+    });
     await git(ctx.exec, repo, 'worktree', 'add', '-B', payload.branch, '--', worktree, start);
   }
 
@@ -84,14 +100,27 @@ export const prepare = async (payload: PreparePayload, ctx: JobContext): Promise
     output: {
       worktree,
       head_sha: await git(ctx.exec, worktree, 'rev-parse', 'HEAD'),
-      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(warnings.length > 0
+        ? {
+            warnings,
+          }
+        : {}),
     },
   };
 };
 
 /** Whether `repo` is the root of a git repository of its own, and not a half-made folder inside another one. */
 const isRepository = async (ctx: JobContext, repo: string): Promise<boolean> => {
-  const top = await ctx.exec('git', ['rev-parse', '--show-toplevel'], { cwd: repo });
+  const top = await ctx.exec(
+    'git',
+    [
+      'rev-parse',
+      '--show-toplevel',
+    ],
+    {
+      cwd: repo,
+    },
+  );
   if (top.exitCode !== 0) {
     return false;
   }

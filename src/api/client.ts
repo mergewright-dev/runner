@@ -27,7 +27,10 @@ export class ConflictError extends ApiError {
 }
 
 /** What `jobs/next` answered: a job, or nothing, and whether the backend wants a fresh usage reading. */
-export type NextResult = { job: JobEnvelope | null; probe: boolean };
+export type NextResult = {
+  job: JobEnvelope | null;
+  probe: boolean;
+};
 
 export type RunnerApi = {
   next: (version: string, usage?: UsageLimits | null) => Promise<NextResult>;
@@ -58,7 +61,11 @@ export const createApi = (
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.token}`,
-        ...(instance ? { 'X-Runner-Instance': instance } : {}),
+        ...(instance
+          ? {
+              'X-Runner-Instance': instance,
+            }
+          : {}),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -84,23 +91,42 @@ export const createApi = (
 
   return {
     next: async (version, usage) => {
-      const response = await post('jobs/next', { version, ...(usage ? { usage } : {}) });
+      const response = await post('jobs/next', {
+        version,
+        ...(usage
+          ? {
+              usage,
+            }
+          : {}),
+      });
 
       return response.status === 204
-        ? { job: null, probe: response.headers.get('X-Usage-Probe') === '1' }
-        : { job: (await response.json()) as JobEnvelope, probe: false };
+        ? {
+            job: null,
+            probe: response.headers.get('X-Usage-Probe') === '1',
+          }
+        : {
+            job: (await response.json()) as JobEnvelope,
+            probe: false,
+          };
     },
     usage: async (usage) => {
-      await post('usage', { usage });
+      await post('usage', {
+        usage,
+      });
     },
     progress: async (jobId, lines) => {
-      await post(`jobs/${jobId}/progress`, { lines });
+      await post(`jobs/${jobId}/progress`, {
+        lines,
+      });
     },
     result: async (jobId, body) => {
       await post(`jobs/${jobId}/result`, body);
     },
     removableWorktrees: async (executionIds) => {
-      const response = await post('worktrees/removable', { execution_ids: executionIds });
+      const response = await post('worktrees/removable', {
+        execution_ids: executionIds,
+      });
       const parsed = removableWorktreesSchema.safeParse(await response.json().catch(() => null));
       if (!parsed.success) {
         throw new Error('Backend answered worktrees/removable in an unexpected format');

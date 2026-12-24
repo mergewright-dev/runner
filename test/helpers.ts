@@ -9,7 +9,10 @@ import { type Exec, exec, run } from '../src/tools/exec.js';
 export const tempDir = (prefix = 'mergewright-test-'): Promise<string> =>
   mkdtemp(join(tmpdir(), prefix));
 
-const gitIn = (cwd: string, ...args: string[]) => run(exec, 'git', args, { cwd });
+const gitIn = (cwd: string, ...args: string[]) =>
+  run(exec, 'git', args, {
+    cwd,
+  });
 
 /** A bare "remote" repository with one commit on `main`, reachable by path: no network involved. */
 export const createOrigin = async (): Promise<string> => {
@@ -35,7 +38,11 @@ export const notCalledClaude: RunClaude = async () => {
 
 export const createContext = async (
   overrides: Partial<JobContext> = {},
-): Promise<JobContext & { lines: string[] }> => {
+): Promise<
+  JobContext & {
+    lines: string[];
+  }
+> => {
   const lines: string[] = [];
 
   return {
@@ -52,13 +59,19 @@ export const createContext = async (
 /** Real exec for everything except `gh`, which answers from the given handler. */
 export const withFakeGh =
   (
-    handler: (args: string[]) => { exitCode: number; output: string },
+    handler: (args: string[]) => {
+      exitCode: number;
+      output: string;
+    },
     calls: string[][] = [],
   ): Exec =>
   async (command, args, options) => {
     if (command === 'gh') {
       calls.push(args);
-      return { ...handler(args), timedOut: false };
+      return {
+        ...handler(args),
+        timedOut: false,
+      };
     }
     return exec(command, args, options);
   };

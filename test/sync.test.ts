@@ -16,11 +16,18 @@ import {
 
 type Context = Awaited<ReturnType<typeof createContext>>;
 
-const job = (type: string, payload: object) => ({ id: 1, type, step: type, payload });
+const job = (type: string, payload: object) => ({
+  id: 1,
+  type,
+  step: type,
+  payload,
+});
 
 /** Writes a file of the repository, creating its folder. */
 const put = async (root: string, file: string, content: string) => {
-  await mkdir(dirname(join(root, file)), { recursive: true });
+  await mkdir(dirname(join(root, file)), {
+    recursive: true,
+  });
   await writeFile(join(root, file), content);
 };
 
@@ -39,7 +46,11 @@ const setup = async () => {
   const worktree = ctx.paths.worktree(7);
   await configureIdentity(worktree);
 
-  return { ctx, origin, worktree };
+  return {
+    ctx,
+    origin,
+    worktree,
+  };
 };
 
 /** Commits a file on the base branch of the origin, as another pull request merging would. */
@@ -62,7 +73,13 @@ const commitOnBranch = async (worktree: string, file: string, content: string) =
 };
 
 const runSync = (ctx: Awaited<ReturnType<typeof createContext>>) =>
-  executeJob(job('sync', { execution_id: 7, base_branch: 'main' }), ctx);
+  executeJob(
+    job('sync', {
+      execution_id: 7,
+      base_branch: 'main',
+    }),
+    ctx,
+  );
 
 describe('sync', () => {
   it('reports up_to_date when the branch already has the base branch', async () => {
@@ -72,7 +89,9 @@ describe('sync', () => {
     const outcome = await runSync(ctx);
 
     expect(outcome.ok).toBe(true);
-    expect(outcome.output).toMatchObject({ status: 'up_to_date' });
+    expect(outcome.output).toMatchObject({
+      status: 'up_to_date',
+    });
     expect(outcome.diff).toBeUndefined();
   });
 
@@ -84,14 +103,19 @@ describe('sync', () => {
     const outcome = await runSync(ctx);
 
     expect(outcome.ok).toBe(true);
-    expect(outcome.output).toMatchObject({ status: 'merged', base_sha: newBase });
+    expect(outcome.output).toMatchObject({
+      status: 'merged',
+      base_sha: newBase,
+    });
     expect(outcome.output?.commits).toEqual([
       expect.stringContaining('main changes from-main.txt'),
     ]);
     expect(await gitIn(worktree, 'rev-parse', 'HEAD')).toBe(outcome.output?.head_sha);
     expect(await gitIn(worktree, 'rev-list', '--merges', '--count', 'HEAD')).toBe('1');
     expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
-    expect(outcome.files_changed).toEqual(['a.txt']);
+    expect(outcome.files_changed).toEqual([
+      'a.txt',
+    ]);
     expect(outcome.diff).toContain('a.txt');
     expect(outcome.diff).not.toContain('from-main.txt');
   });
@@ -107,14 +131,25 @@ describe('sync', () => {
     expect(outcome.ok).toBe(true);
     expect(outcome.output).toMatchObject({
       status: 'conflict',
-      files: ['README.md'],
+      files: [
+        'README.md',
+      ],
       branch_head: headBefore,
     });
     expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
     expect(await gitIn(worktree, 'rev-parse', 'HEAD')).toBe(headBefore);
-    const mergeHead = await ctx.exec('git', ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], {
-      cwd: worktree,
-    });
+    const mergeHead = await ctx.exec(
+      'git',
+      [
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        'MERGE_HEAD',
+      ],
+      {
+        cwd: worktree,
+      },
+    );
     expect(mergeHead.exitCode).not.toBe(0);
   });
 
@@ -127,10 +162,29 @@ describe('sync', () => {
       return fixture;
     };
     const runMode = (ctx: Awaited<ReturnType<typeof createContext>>, mode: string) =>
-      executeJob(job('sync', { execution_id: 7, base_branch: 'main', mode }), ctx);
+      executeJob(
+        job('sync', {
+          execution_id: 7,
+          base_branch: 'main',
+          mode,
+        }),
+        ctx,
+      );
     const mergeHead = async (ctx: Awaited<ReturnType<typeof createContext>>, worktree: string) =>
-      (await ctx.exec('git', ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], { cwd: worktree }))
-        .exitCode === 0;
+      (
+        await ctx.exec(
+          'git',
+          [
+            'rev-parse',
+            '--verify',
+            '--quiet',
+            'MERGE_HEAD',
+          ],
+          {
+            cwd: worktree,
+          },
+        )
+      ).exitCode === 0;
 
     it('keeps the merge open with the markers and lists the files and hunks', async () => {
       const { ctx, worktree } = await conflicting();
@@ -140,8 +194,17 @@ describe('sync', () => {
       expect(outcome.output).toMatchObject({
         status: 'conflict',
         merge_in_progress: true,
-        files: ['README.md'],
-        conflicts: [{ path: 'README.md', hunks: [expect.stringContaining('<<<<<<< HEAD')] }],
+        files: [
+          'README.md',
+        ],
+        conflicts: [
+          {
+            path: 'README.md',
+            hunks: [
+              expect.stringContaining('<<<<<<< HEAD'),
+            ],
+          },
+        ],
       });
       expect(await mergeHead(ctx, worktree)).toBe(true);
     });
@@ -157,7 +220,14 @@ describe('sync', () => {
         status: 'conflict',
         merge_in_progress: true,
         files: first.output?.files,
-        conflicts: [{ path: 'README.md', hunks: [expect.stringContaining('<<<<<<< HEAD')] }],
+        conflicts: [
+          {
+            path: 'README.md',
+            hunks: [
+              expect.stringContaining('<<<<<<< HEAD'),
+            ],
+          },
+        ],
       });
       expect(await mergeHead(ctx, worktree)).toBe(true);
       expect(ctx.lines).toContain('merge left open by an interrupted job; aborting it');
@@ -171,11 +241,16 @@ describe('sync', () => {
       const outcome = await runMode(ctx, 'conclude');
 
       expect(outcome.ok).toBe(true);
-      expect(outcome.output).toMatchObject({ status: 'merged', resolved: true });
+      expect(outcome.output).toMatchObject({
+        status: 'merged',
+        resolved: true,
+      });
       expect(outcome.output?.head_sha).toBe(await gitIn(worktree, 'rev-parse', 'HEAD'));
       expect(await gitIn(worktree, 'rev-list', '--merges', '--count', 'HEAD')).toBe('1');
       expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
-      expect(outcome.files_changed).toEqual(['README.md']);
+      expect(outcome.files_changed).toEqual([
+        'README.md',
+      ]);
       expect(outcome.diff).toContain('# branch');
     });
 
@@ -187,7 +262,12 @@ describe('sync', () => {
 
       expect(outcome).toMatchObject({
         ok: true,
-        output: { status: 'unresolved', files: ['README.md'] },
+        output: {
+          status: 'unresolved',
+          files: [
+            'README.md',
+          ],
+        },
       });
       expect(await mergeHead(ctx, worktree)).toBe(true);
     });
@@ -202,7 +282,13 @@ describe('sync', () => {
 
       expect(outcome).toMatchObject({
         ok: true,
-        output: { status: 'unresolved', files: [], touched: ['stray.txt'] },
+        output: {
+          status: 'unresolved',
+          files: [],
+          touched: [
+            'stray.txt',
+          ],
+        },
       });
       expect(await mergeHead(ctx, worktree)).toBe(true);
     });
@@ -216,7 +302,9 @@ describe('sync', () => {
 
       const second = await runMode(ctx, 'conclude');
 
-      expect(second.output).toMatchObject({ status: 'merged' });
+      expect(second.output).toMatchObject({
+        status: 'merged',
+      });
       expect(second.output?.head_sha).not.toBe(first.output?.head_sha);
       expect(await gitIn(worktree, 'rev-list', '--merges', '--count', 'HEAD')).toBe('1');
       expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
@@ -240,15 +328,35 @@ describe('sync', () => {
           return {
             status: 'completed',
             text: '{"summary": "resolved", "files": []}',
-            tokens: { in: 1, cacheWrite: 0, cacheRead: 0, out: 1 },
+            tokens: {
+              in: 1,
+              cacheWrite: 0,
+              cacheRead: 0,
+              out: 1,
+            },
           };
         };
-        const payload = { execution_id: 7, prompt: 'resolve', tools: ['Edit'], max_tokens: 1000 };
+        const payload = {
+          execution_id: 7,
+          prompt: 'resolve',
+          tools: [
+            'Edit',
+          ],
+          max_tokens: 1000,
+        };
 
-        return executeJob(job('agent', payload), { ...ctx, runClaude });
+        return executeJob(job('agent', payload), {
+          ...ctx,
+          runClaude,
+        });
       };
       const conclude = (ctx: Context, lists: object = {}) => {
-        const payload = { execution_id: 7, base_branch: 'main', mode: 'conclude', ...lists };
+        const payload = {
+          execution_id: 7,
+          base_branch: 'main',
+          mode: 'conclude',
+          ...lists,
+        };
 
         return executeJob(job('sync', payload), ctx);
       };
@@ -265,22 +373,41 @@ describe('sync', () => {
         expect(agent.ok).toBe(true);
         expect(await gitIn(worktree, 'diff', '--name-only', '--diff-filter=U')).toBe('README.md');
 
-        const refused = await conclude(ctx, { conflicted: ['README.md'] });
+        const refused = await conclude(ctx, {
+          conflicted: [
+            'README.md',
+          ],
+        });
 
         expect(refused.output).toEqual({
           status: 'unresolved',
           files: [],
-          touched: ['new.txt'],
+          touched: [
+            'new.txt',
+          ],
         });
         expect(await mergeHead(ctx, worktree)).toBe(true);
 
-        const merged = await conclude(ctx, { conflicted: ['README.md'], allowed: ['*.txt'] });
+        const merged = await conclude(ctx, {
+          conflicted: [
+            'README.md',
+          ],
+          allowed: [
+            '*.txt',
+          ],
+        });
 
-        expect(merged.output).toMatchObject({ status: 'merged', resolved: true });
+        expect(merged.output).toMatchObject({
+          status: 'merged',
+          resolved: true,
+        });
         expect(await gitIn(worktree, 'rev-list', '--merges', '--count', 'HEAD')).toBe('1');
         expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
         expect(await gitIn(worktree, 'ls-files', 'new.txt')).toBe('new.txt');
-        expect(merged.files_changed).toEqual(['README.md', 'new.txt']);
+        expect(merged.files_changed).toEqual([
+          'README.md',
+          'new.txt',
+        ]);
         expect(merged.diff).toContain('+new');
       });
 
@@ -289,9 +416,21 @@ describe('sync', () => {
         await runMode(ctx, 'keep_conflicts');
         await runAgent(ctx, (cwd) => put(cwd, 'new.txt', 'new\n'));
 
-        const outcome = await conclude(ctx, { conflicted: ['README.md'], allowed: ['*.txt'] });
+        const outcome = await conclude(ctx, {
+          conflicted: [
+            'README.md',
+          ],
+          allowed: [
+            '*.txt',
+          ],
+        });
 
-        expect(outcome.output).toEqual({ status: 'unresolved', files: ['README.md'] });
+        expect(outcome.output).toEqual({
+          status: 'unresolved',
+          files: [
+            'README.md',
+          ],
+        });
         expect(await mergeHead(ctx, worktree)).toBe(true);
       });
 
@@ -303,9 +442,21 @@ describe('sync', () => {
           await put(cwd, 'new.txt', '<<<<<<< HEAD\nnew\n');
         });
 
-        const outcome = await conclude(ctx, { conflicted: ['README.md'], allowed: ['*.txt'] });
+        const outcome = await conclude(ctx, {
+          conflicted: [
+            'README.md',
+          ],
+          allowed: [
+            '*.txt',
+          ],
+        });
 
-        expect(outcome.output).toEqual({ status: 'unresolved', files: ['new.txt'] });
+        expect(outcome.output).toEqual({
+          status: 'unresolved',
+          files: [
+            'new.txt',
+          ],
+        });
         expect(await mergeHead(ctx, worktree)).toBe(true);
       });
 
@@ -318,12 +469,21 @@ describe('sync', () => {
           await put(cwd, 'stray.txt', 'new\n');
         });
 
-        const outcome = await conclude(ctx, { conflicted: ['README.md'], allowed: ['docs/**'] });
+        const outcome = await conclude(ctx, {
+          conflicted: [
+            'README.md',
+          ],
+          allowed: [
+            'docs/**',
+          ],
+        });
 
         expect(outcome.output).toEqual({
           status: 'unresolved',
           files: [],
-          touched: ['stray.txt'],
+          touched: [
+            'stray.txt',
+          ],
         });
         expect(await mergeHead(ctx, worktree)).toBe(true);
       });
@@ -331,9 +491,18 @@ describe('sync', () => {
       describe('numbering a lesson again', () => {
         const index = 'lessons/README.md';
         const lists = {
-          conflicted: [index],
-          allowed: ['lessons/**'],
-          renames: [{ from: 'lessons/0001-b.md', to: 'lessons/0002-b.md' }],
+          conflicted: [
+            index,
+          ],
+          allowed: [
+            'lessons/**',
+          ],
+          renames: [
+            {
+              from: 'lessons/0001-b.md',
+              to: 'lessons/0002-b.md',
+            },
+          ],
         };
         const sameNumber = async () => {
           const fixture = await setup();
@@ -345,7 +514,11 @@ describe('sync', () => {
 
           return fixture;
         };
-        const lessons = ['lessons/0001-a.md', 'lessons/0002-b.md', index];
+        const lessons = [
+          'lessons/0001-a.md',
+          'lessons/0002-b.md',
+          index,
+        ];
 
         it('accepts the new lesson file and removes the old one', async () => {
           const { ctx, worktree } = await sameNumber();
@@ -357,11 +530,17 @@ describe('sync', () => {
           const outcome = await conclude(ctx, lists);
           const content = await readFile(join(worktree, 'lessons/0002-b.md'), 'utf8');
 
-          expect(outcome.output).toMatchObject({ status: 'merged', resolved: true });
+          expect(outcome.output).toMatchObject({
+            status: 'merged',
+            resolved: true,
+          });
           expect((await gitIn(worktree, 'ls-files', 'lessons')).split('\n')).toEqual(lessons);
           expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
           expect(content).toBe('lesson b, number 2\n');
-          expect(outcome.files_changed).toEqual(['lessons/0002-b.md', index]);
+          expect(outcome.files_changed).toEqual([
+            'lessons/0002-b.md',
+            index,
+          ]);
         });
 
         it('moves the old lesson file when the agent did not create the new one', async () => {
@@ -371,7 +550,9 @@ describe('sync', () => {
           const outcome = await conclude(ctx, lists);
           const content = await readFile(join(worktree, 'lessons/0002-b.md'), 'utf8');
 
-          expect(outcome.output).toMatchObject({ status: 'merged' });
+          expect(outcome.output).toMatchObject({
+            status: 'merged',
+          });
           expect((await gitIn(worktree, 'ls-files', 'lessons')).split('\n')).toEqual(lessons);
           expect(content).toBe('lesson b\n');
           expect(await gitIn(worktree, 'status', '--porcelain')).toBe('');
@@ -383,10 +564,17 @@ describe('sync', () => {
 
           const outcome = await conclude(ctx, {
             ...lists,
-            renames: [{ from: 'lessons/0001-b.md', to: 'other/0002-b.md' }],
+            renames: [
+              {
+                from: 'lessons/0001-b.md',
+                to: 'other/0002-b.md',
+              },
+            ],
           });
 
-          expect(outcome.output).toMatchObject({ status: 'merged' });
+          expect(outcome.output).toMatchObject({
+            status: 'merged',
+          });
           expect(existsSync(join(worktree, 'lessons/0001-b.md'))).toBe(true);
           expect(existsSync(join(worktree, 'other/0002-b.md'))).toBe(false);
         });
@@ -401,12 +589,20 @@ describe('sync', () => {
           await conclude(ctx, {
             ...lists,
             renames: [
-              { from: 'lessons/0001-b.md', to: 'lessons/sub/0002-b.md' },
-              { from: 'lessons/sub/old.md', to: 'lessons/0003.md' },
+              {
+                from: 'lessons/0001-b.md',
+                to: 'lessons/sub/0002-b.md',
+              },
+              {
+                from: 'lessons/sub/old.md',
+                to: 'lessons/0003.md',
+              },
             ],
           });
 
-          expect(await readdir(outside)).toEqual(['old.md']);
+          expect(await readdir(outside)).toEqual([
+            'old.md',
+          ]);
           expect(await readFile(join(outside, 'old.md'), 'utf8')).toBe('not yours\n');
           expect(existsSync(join(worktree, 'lessons/0001-b.md'))).toBe(true);
           expect(ctx.lines.join('\n')).toContain('resolves outside the worktree');
@@ -424,7 +620,9 @@ describe('sync', () => {
           expect(outcome.output).toEqual({
             status: 'unresolved',
             files: [],
-            touched: ['lessons/0002-b.md'],
+            touched: [
+              'lessons/0002-b.md',
+            ],
           });
           expect(await mergeHead(ctx, worktree)).toBe(true);
         });
@@ -434,25 +632,88 @@ describe('sync', () => {
 
   describe('matchesGlob', () => {
     it.each([
-      { glob: 'lessons/**', path: 'lessons/0001-a.md', expected: true },
-      { glob: 'lessons/**', path: 'lessons/deep/0001-a.md', expected: true },
-      { glob: 'lessons/**', path: 'lessons', expected: false },
-      { glob: 'lessons/**', path: 'other/lessons/0001-a.md', expected: false },
-      { glob: 'lessons/*.md', path: 'lessons/0001-a.md', expected: true },
-      { glob: 'lessons/*.md', path: 'lessons/deep/0001-a.md', expected: false },
-      { glob: '**/*.md', path: 'README.md', expected: true },
-      { glob: '**/*.md', path: 'docs/deep/README.md', expected: true },
-      { glob: 'src/?.ts', path: 'src/a.ts', expected: true },
-      { glob: 'src/?.ts', path: 'src/ab.ts', expected: false },
-      { glob: 'a.txt', path: 'aXtxt', expected: false },
-      { glob: 'a+(b).txt', path: 'a+(b).txt', expected: true },
-      ...['src/x.ts', 'packages/a/src/x.ts', 'packages/a/b/lib/y.php', 'app/X.php'].map((path) => ({
+      {
+        glob: 'lessons/**',
+        path: 'lessons/0001-a.md',
+        expected: true,
+      },
+      {
+        glob: 'lessons/**',
+        path: 'lessons/deep/0001-a.md',
+        expected: true,
+      },
+      {
+        glob: 'lessons/**',
+        path: 'lessons',
+        expected: false,
+      },
+      {
+        glob: 'lessons/**',
+        path: 'other/lessons/0001-a.md',
+        expected: false,
+      },
+      {
+        glob: 'lessons/*.md',
+        path: 'lessons/0001-a.md',
+        expected: true,
+      },
+      {
+        glob: 'lessons/*.md',
+        path: 'lessons/deep/0001-a.md',
+        expected: false,
+      },
+      {
+        glob: '**/*.md',
+        path: 'README.md',
+        expected: true,
+      },
+      {
+        glob: '**/*.md',
+        path: 'docs/deep/README.md',
+        expected: true,
+      },
+      {
+        glob: 'src/?.ts',
+        path: 'src/a.ts',
+        expected: true,
+      },
+      {
+        glob: 'src/?.ts',
+        path: 'src/ab.ts',
+        expected: false,
+      },
+      {
+        glob: 'a.txt',
+        path: 'aXtxt',
+        expected: false,
+      },
+      {
+        glob: 'a+(b).txt',
+        path: 'a+(b).txt',
+        expected: true,
+      },
+      ...[
+        'src/x.ts',
+        'packages/a/src/x.ts',
+        'packages/a/b/lib/y.php',
+        'app/X.php',
+      ].map((path) => ({
         glob: '**/src/**',
         path,
         expected: path.includes('src/'),
       })),
-      ...['**/src/**', '**/app/**', '**/lib/**'].flatMap((glob) =>
-        ['.github/x.yml', 'package.json', 'composer.lock', '.env', '.git/config'].map((path) => ({
+      ...[
+        '**/src/**',
+        '**/app/**',
+        '**/lib/**',
+      ].flatMap((glob) =>
+        [
+          '.github/x.yml',
+          'package.json',
+          'composer.lock',
+          '.env',
+          '.git/config',
+        ].map((path) => ({
           glob,
           path,
           expected: false,
@@ -480,7 +741,12 @@ describe('sync', () => {
 
     const outcome = await runSync(ctx);
 
-    expect(outcome).toMatchObject({ ok: true, output: { status: 'up_to_date' } });
+    expect(outcome).toMatchObject({
+      ok: true,
+      output: {
+        status: 'up_to_date',
+      },
+    });
     expect(existsSync(join(worktree, 'loose.txt'))).toBe(false);
     expect(ctx.lines).toContain('cleaning what an interrupted job left in the worktree');
   });

@@ -44,7 +44,9 @@ export const holdsSecret = (text: string): boolean =>
   detectors.some((detector) => detector.test(text));
 
 export const mask = (text: string): string => {
-  const known = [...secrets].reduce((masked, secret) => masked.replaceAll(secret, MASK), text);
+  const known = [
+    ...secrets,
+  ].reduce((masked, secret) => masked.replaceAll(secret, MASK), text);
 
   return patterns
     .reduce((masked, pattern) => masked.replace(pattern, MASK), known)
@@ -85,7 +87,10 @@ export const maskDeep = <T>(value: T): T => {
   }
   if (value !== null && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, maskDeep(item)]),
+      Object.entries(value).map(([key, item]) => [
+        key,
+        maskDeep(item),
+      ]),
     ) as T;
   }
 

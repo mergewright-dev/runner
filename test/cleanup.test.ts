@@ -42,7 +42,12 @@ const fakeApi = (answer: (ids: number[]) => number[]) => ({
 const clean = async (ctx: JobContext, api: ReturnType<typeof fakeApi>): Promise<string[]> => {
   const lines: string[] = [];
   const print = (line: string) => lines.push(line);
-  await cleanWorktrees({ api, paths: ctx.paths, exec: ctx.exec, print });
+  await cleanWorktrees({
+    api,
+    paths: ctx.paths,
+    exec: ctx.exec,
+    print,
+  });
 
   return lines;
 };
@@ -53,7 +58,9 @@ describe('cleanWorktrees', () => {
     const origin = await createOrigin();
     const released = await realpath(await prepareWorktree(ctx, origin, 7));
     const kept = await realpath(await prepareWorktree(ctx, origin, 8));
-    const api = fakeApi(() => [7]);
+    const api = fakeApi(() => [
+      7,
+    ]);
 
     const lines = await clean(ctx, api);
 
@@ -85,9 +92,30 @@ describe('cleanWorktrees', () => {
 
     const lines = await clean(ctx, api);
 
-    expect(api.removableWorktrees).toHaveBeenCalledWith([4, 5, 6, 7]);
-    expect([cancelled, oldFailure].map((path) => existsSync(path))).toEqual([false, false]);
-    expect([recentFailure, open].map((path) => existsSync(path))).toEqual([true, true]);
+    expect(api.removableWorktrees).toHaveBeenCalledWith([
+      4,
+      5,
+      6,
+      7,
+    ]);
+    expect(
+      [
+        cancelled,
+        oldFailure,
+      ].map((path) => existsSync(path)),
+    ).toEqual([
+      false,
+      false,
+    ]);
+    expect(
+      [
+        recentFailure,
+        open,
+      ].map((path) => existsSync(path)),
+    ).toEqual([
+      true,
+      true,
+    ]);
     expect(lines).toEqual([
       'removed the worktree of execution 4',
       'removed the worktree of execution 5',
@@ -97,22 +125,42 @@ describe('cleanWorktrees', () => {
 
   it('sends only the numeric folders, in ascending order', async () => {
     const ctx = await createContext();
-    for (const name of ['10', '9', '2', 'notes', '07', '0', '3.5']) {
-      await mkdir(join(ctx.paths.worktrees, name), { recursive: true });
+    for (const name of [
+      '10',
+      '9',
+      '2',
+      'notes',
+      '07',
+      '0',
+      '3.5',
+    ]) {
+      await mkdir(join(ctx.paths.worktrees, name), {
+        recursive: true,
+      });
     }
     await writeFile(join(ctx.paths.worktrees, '4'), 'a file, not a worktree');
     const api = fakeApi(() => []);
 
     await clean(ctx, api);
 
-    expect(api.removableWorktrees.mock.calls).toEqual([[[2, 9, 10]]]);
+    expect(api.removableWorktrees.mock.calls).toEqual([
+      [
+        [
+          2,
+          9,
+          10,
+        ],
+      ],
+    ]);
     expect(existsSync(join(ctx.paths.worktrees, 'notes'))).toBe(true);
   });
 
   it('asks in batches the backend accepts', async () => {
     const ctx = await createContext();
     for (let id = 1; id <= MAX_CLEANUP_IDS + 1; id++) {
-      await mkdir(ctx.paths.worktree(id), { recursive: true });
+      await mkdir(ctx.paths.worktree(id), {
+        recursive: true,
+      });
     }
     const api = fakeApi(() => []);
 
@@ -120,20 +168,31 @@ describe('cleanWorktrees', () => {
 
     expect(api.removableWorktrees).toHaveBeenCalledTimes(2);
     expect(api.removableWorktrees.mock.calls[0]?.[0]).toHaveLength(MAX_CLEANUP_IDS);
-    expect(api.removableWorktrees.mock.calls[1]?.[0]).toEqual([MAX_CLEANUP_IDS + 1]);
+    expect(api.removableWorktrees.mock.calls[1]?.[0]).toEqual([
+      MAX_CLEANUP_IDS + 1,
+    ]);
   });
 
   it('ignores an id the backend answered without being asked', async () => {
     const ctx = await createContext();
-    await mkdir(ctx.paths.worktree(2), { recursive: true });
-    await mkdir(join(ctx.paths.worktrees, 'notes'), { recursive: true });
-    const api = fakeApi(() => [3, Number.NaN]);
+    await mkdir(ctx.paths.worktree(2), {
+      recursive: true,
+    });
+    await mkdir(join(ctx.paths.worktrees, 'notes'), {
+      recursive: true,
+    });
+    const api = fakeApi(() => [
+      3,
+      Number.NaN,
+    ]);
 
     const lines = await clean(ctx, api);
 
     expect(existsSync(ctx.paths.worktree(2))).toBe(true);
     expect(existsSync(join(ctx.paths.worktrees, 'notes'))).toBe(true);
-    expect(lines).toEqual(['worktree cleanup removed 0 of 1 worktrees']);
+    expect(lines).toEqual([
+      'worktree cleanup removed 0 of 1 worktrees',
+    ]);
   });
 
   it('does not call the backend without worktrees on the machine', async () => {
@@ -141,18 +200,28 @@ describe('cleanWorktrees', () => {
     const api = fakeApi(() => []);
 
     expect(await clean(ctx, api)).toEqual([]);
-    await mkdir(join(ctx.paths.worktrees, 'notes'), { recursive: true });
+    await mkdir(join(ctx.paths.worktrees, 'notes'), {
+      recursive: true,
+    });
     expect(await clean(ctx, api)).toEqual([]);
 
     expect(api.removableWorktrees).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['a backend without the route', new ApiError(404, 'Backend answered 404')],
-    ['a network error', new TypeError('fetch failed')],
+    [
+      'a backend without the route',
+      new ApiError(404, 'Backend answered 404'),
+    ],
+    [
+      'a network error',
+      new TypeError('fetch failed'),
+    ],
   ])('removes nothing and goes on after %s', async (_name, error) => {
     const ctx = await createContext();
-    await mkdir(ctx.paths.worktree(2), { recursive: true });
+    await mkdir(ctx.paths.worktree(2), {
+      recursive: true,
+    });
     const api = fakeApi(() => {
       throw error;
     });
@@ -161,12 +230,16 @@ describe('cleanWorktrees', () => {
 
     expect(existsSync(ctx.paths.worktree(2))).toBe(true);
     expect(api.removableWorktrees).toHaveBeenCalledTimes(1);
-    expect(lines).toEqual([`worktree cleanup skipped: ${error.message}`]);
+    expect(lines).toEqual([
+      `worktree cleanup skipped: ${error.message}`,
+    ]);
   });
 
   it('lets a 401 out, so the runner stops', async () => {
     const ctx = await createContext();
-    await mkdir(ctx.paths.worktree(2), { recursive: true });
+    await mkdir(ctx.paths.worktree(2), {
+      recursive: true,
+    });
     const api = fakeApi(() => {
       throw new UnauthorizedError();
     });
@@ -178,16 +251,31 @@ describe('cleanWorktrees', () => {
   it('leaves the worktrees of another backend alone', async () => {
     const home = await tempDir();
     const origin = await createOrigin();
-    const ours = await createContext({ paths: createPaths(home, 'https://ours.test') });
-    const theirs = await createContext({ paths: createPaths(home, 'https://theirs.test') });
+    const ours = await createContext({
+      paths: createPaths(home, 'https://ours.test'),
+    });
+    const theirs = await createContext({
+      paths: createPaths(home, 'https://theirs.test'),
+    });
     const released = await prepareWorktree(ours, origin, 7);
     const foreign = await prepareWorktree(theirs, origin, 8);
-    await mkdir(theirs.paths.worktree(7), { recursive: true });
-    const api = fakeApi(() => [7, 8]);
+    await mkdir(theirs.paths.worktree(7), {
+      recursive: true,
+    });
+    const api = fakeApi(() => [
+      7,
+      8,
+    ]);
 
     await clean(ours, api);
 
-    expect(api.removableWorktrees.mock.calls).toEqual([[[7]]]);
+    expect(api.removableWorktrees.mock.calls).toEqual([
+      [
+        [
+          7,
+        ],
+      ],
+    ]);
     expect(existsSync(released)).toBe(false);
     expect(existsSync(foreign)).toBe(true);
     expect(existsSync(theirs.paths.worktree(7))).toBe(true);
@@ -196,9 +284,13 @@ describe('cleanWorktrees', () => {
   it('deletes a broken folder that git does not know', async () => {
     const ctx = await createContext();
     const broken = ctx.paths.worktree(3);
-    await mkdir(broken, { recursive: true });
+    await mkdir(broken, {
+      recursive: true,
+    });
     await writeFile(join(broken, 'leftover.txt'), 'x');
-    const api = fakeApi(() => [3]);
+    const api = fakeApi(() => [
+      3,
+    ]);
 
     const lines = await clean(ctx, api);
 
@@ -215,9 +307,16 @@ describe('cleanWorktrees', () => {
         return exec(command, args, options);
       },
     });
-    await mkdir(ctx.paths.worktree(2), { recursive: true });
-    await mkdir(ctx.paths.worktree(3), { recursive: true });
-    const api = fakeApi(() => [2, 3]);
+    await mkdir(ctx.paths.worktree(2), {
+      recursive: true,
+    });
+    await mkdir(ctx.paths.worktree(3), {
+      recursive: true,
+    });
+    const api = fakeApi(() => [
+      2,
+      3,
+    ]);
 
     const lines = await clean(ctx, api);
 

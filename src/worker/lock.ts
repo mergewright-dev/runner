@@ -42,11 +42,17 @@ const isAlive = (pid: number): boolean => {
  * A lock left by a dead process, or by an earlier process with this same PID, is taken over.
  */
 export const acquireLock = async (path: string, pid = process.pid): Promise<ReleaseLock> => {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await mkdir(dirname(path), {
+    recursive: true,
+    mode: 0o700,
+  });
 
   for (let attempt = 0; ; attempt++) {
     try {
-      await writeFile(path, `${pid}\n`, { flag: 'wx', mode: 0o600 });
+      await writeFile(path, `${pid}\n`, {
+        flag: 'wx',
+        mode: 0o600,
+      });
       break;
     } catch (error) {
       if (errorCode(error) !== 'EEXIST') {
@@ -59,13 +65,17 @@ export const acquireLock = async (path: string, pid = process.pid): Promise<Rele
       if (attempt > 0) {
         throw error;
       }
-      await rm(path, { force: true });
+      await rm(path, {
+        force: true,
+      });
     }
   }
 
   return async () => {
     if ((await readPid(path)) === pid) {
-      await rm(path, { force: true });
+      await rm(path, {
+        force: true,
+      });
     }
   };
 };

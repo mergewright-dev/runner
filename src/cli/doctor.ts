@@ -5,7 +5,10 @@ import type { Exec } from '../tools/exec.js';
 import { checkBackend } from './login.js';
 import { nodeRequirement } from './version.js';
 
-type Check = { name: string; run: () => Promise<string> };
+type Check = {
+  name: string;
+  run: () => Promise<string>;
+};
 
 const command =
   (execImpl: Exec, name: string, args: string[], hint: string) => async (): Promise<string> => {
@@ -19,7 +22,10 @@ const command =
 
 const gitIdentity =
   (execImpl: Exec, key: 'user.name' | 'user.email') => async (): Promise<string> => {
-    const result = await execImpl('git', ['config', key]).catch(() => null);
+    const result = await execImpl('git', [
+      'config',
+      key,
+    ]).catch(() => null);
     const value = result?.exitCode === 0 ? result.output.split('\n')[0]?.trim() : '';
     if (!value) {
       throw new Error(`run \`git config --global ${key} "<value>"\`; the runner commits with it`);
@@ -69,33 +75,76 @@ export const doctor = async (
   platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> => {
   const checks: Check[] = [
-    { name: 'node', run: nodeCheck(nodeVersion) },
-    { name: 'config', run: async () => (await readConfig(paths.config)).url },
-    { name: 'git', run: command(execImpl, 'git', ['--version'], 'install git') },
-    { name: 'git user.name', run: gitIdentity(execImpl, 'user.name') },
-    { name: 'git user.email', run: gitIdentity(execImpl, 'user.email') },
+    {
+      name: 'node',
+      run: nodeCheck(nodeVersion),
+    },
+    {
+      name: 'config',
+      run: async () => (await readConfig(paths.config)).url,
+    },
+    {
+      name: 'git',
+      run: command(
+        execImpl,
+        'git',
+        [
+          '--version',
+        ],
+        'install git',
+      ),
+    },
+    {
+      name: 'git user.name',
+      run: gitIdentity(execImpl, 'user.name'),
+    },
+    {
+      name: 'git user.email',
+      run: gitIdentity(execImpl, 'user.email'),
+    },
     {
       name: 'gh',
       run: command(
         execImpl,
         'gh',
-        ['auth', 'status'],
+        [
+          'auth',
+          'status',
+        ],
         'install the GitHub CLI and run `gh auth login`',
       ),
     },
     {
       name: 'claude',
-      run: command(execImpl, 'claude', ['--version'], 'install Claude Code'),
+      run: command(
+        execImpl,
+        'claude',
+        [
+          '--version',
+        ],
+        'install Claude Code',
+      ),
     },
     {
       name: 'claude login',
       run: async () => {
-        await command(execImpl, 'claude', ['auth', 'status'], 'run `claude auth login`')();
+        await command(
+          execImpl,
+          'claude',
+          [
+            'auth',
+            'status',
+          ],
+          'run `claude auth login`',
+        )();
 
         return 'logged in';
       },
     },
-    { name: 'backend', run: backendCheck(paths.config, fetchImpl) },
+    {
+      name: 'backend',
+      run: backendCheck(paths.config, fetchImpl),
+    },
   ];
 
   // A warning, not a failure: it never changes the result.

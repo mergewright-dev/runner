@@ -30,7 +30,12 @@ export const start = async (paths: Paths): Promise<void> => {
   const print = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
 
   try {
-    await cleanWorktrees({ api, paths: backendPaths, exec, print });
+    await cleanWorktrees({
+      api,
+      paths: backendPaths,
+      exec,
+      print,
+    });
     await runLoop(
       {
         api,
@@ -42,7 +47,10 @@ export const start = async (paths: Paths): Promise<void> => {
         sleep,
         print,
       },
-      { stop: stop.signal, kill: kill.signal },
+      {
+        stop: stop.signal,
+        kill: kill.signal,
+      },
     );
   } catch (error) {
     if (error instanceof UnauthorizedError) {

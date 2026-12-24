@@ -23,9 +23,16 @@ const SECRET_FILES = [
   '.pypirc',
 ];
 
-const PROTECTED_FOLDERS = ['.git', '.husky', '.githooks'];
+const PROTECTED_FOLDERS = [
+  '.git',
+  '.husky',
+  '.githooks',
+];
 
-export type DeletePlan = { files: string[]; refused: string[] };
+export type DeletePlan = {
+  files: string[];
+  refused: string[];
+};
 
 /**
  * Whether the file at `path` may be removed: `missing` when there is nothing to remove. The rules on
@@ -88,7 +95,12 @@ export const planDeletes = async (
     }
   }
 
-  return { files: [...files], refused };
+  return {
+    files: [
+      ...files,
+    ],
+    refused,
+  };
 };
 
 export const deleteFiles = async (worktree: string, files: string[]): Promise<void> => {

@@ -34,19 +34,41 @@ export const agentTimeoutMs = (env: NodeJS.ProcessEnv = process.env): number => 
 };
 
 /** The four token kinds Claude Code reports for a run. */
-export type Tokens = { in: number; cacheWrite: number; cacheRead: number; out: number };
+export type Tokens = {
+  in: number;
+  cacheWrite: number;
+  cacheRead: number;
+  out: number;
+};
 
 /** How much of one Claude usage window is spent (0 to 1) and when it resets, in Unix seconds. */
-export type UsageWindow = { utilization: number; resets_at: number };
+export type UsageWindow = {
+  utilization: number;
+  resets_at: number;
+};
 
 /** The usage windows of the Claude account, as Claude Code reports them in `rate_limit_event`. */
-export type UsageLimits = { five_hour?: UsageWindow; seven_day?: UsageWindow };
+export type UsageLimits = {
+  five_hour?: UsageWindow;
+  seven_day?: UsageWindow;
+};
 
 /** One tool the agent used in a run: how often it was called, how often it failed and why. */
-export type ToolUsage = { name: string; calls: number; errors: number; error_messages: string[] };
+export type ToolUsage = {
+  name: string;
+  calls: number;
+  errors: number;
+  error_messages: string[];
+};
 
 export type ClaudeOutcome =
-  | { status: 'completed'; text: string; tokens: Tokens; usage?: UsageLimits; tools?: ToolUsage[] }
+  | {
+      status: 'completed';
+      text: string;
+      tokens: Tokens;
+      usage?: UsageLimits;
+      tools?: ToolUsage[];
+    }
   | {
       status: 'budget_exceeded' | 'failed';
       message: string;
@@ -64,7 +86,10 @@ type Usage = {
   cache_read_input_tokens?: number;
 };
 
-type RateLimitWindow = { utilization?: number; resetsAt?: number };
+type RateLimitWindow = {
+  utilization?: number;
+  resetsAt?: number;
+};
 
 type StreamEvent = {
   type?: string;
@@ -137,7 +162,10 @@ const describeTool = (block: ToolBlock, root?: string): string | null => {
     const pattern = text(input.pattern);
     const dir = text(input.path);
     const where = dir ? relativePath(dir, root) : text(input.glob);
-    const parts = [pattern ? `"${clip(pattern)}"` : null, where ? clip(where) : null];
+    const parts = [
+      pattern ? `"${clip(pattern)}"` : null,
+      where ? clip(where) : null,
+    ];
     target = parts.filter(Boolean).join(' ') || null;
   } else if (block.name === 'Glob') {
     const pattern = text(input.pattern);
@@ -198,7 +226,9 @@ export class ClaudeStream {
     try {
       event = JSON.parse(line) as StreamEvent;
     } catch {
-      return [line];
+      return [
+        line,
+      ];
     }
 
     if (event.type === 'assistant' && event.message) {
@@ -254,11 +284,17 @@ export class ClaudeStream {
 
   /** The tools the agent used so far, in the order of their first call. */
   get tools(): ToolUsage[] {
-    return [...this.usageByTool.values()].slice(0, MAX_TOOLS).map((tool) => ({
-      ...tool,
-      name: clip(tool.name),
-      error_messages: [...tool.error_messages],
-    }));
+    return [
+      ...this.usageByTool.values(),
+    ]
+      .slice(0, MAX_TOOLS)
+      .map((tool) => ({
+        ...tool,
+        name: clip(tool.name),
+        error_messages: [
+          ...tool.error_messages,
+        ],
+      }));
   }
 
   private countCall(block: ToolBlock): void {
@@ -301,10 +337,16 @@ export class ClaudeStream {
     windows: Partial<Record<'five_hour' | 'seven_day', RateLimitWindow>> | undefined,
   ): void {
     const read: UsageLimits = {};
-    for (const name of ['five_hour', 'seven_day'] as const) {
+    for (const name of [
+      'five_hour',
+      'seven_day',
+    ] as const) {
       const window = windows?.[name];
       if (typeof window?.utilization === 'number' && typeof window.resetsAt === 'number') {
-        read[name] = { utilization: window.utilization, resets_at: window.resetsAt };
+        read[name] = {
+          utilization: window.utilization,
+          resets_at: window.resetsAt,
+        };
       }
     }
     if (read.five_hour || read.seven_day) {
@@ -317,7 +359,9 @@ export class ClaudeStream {
       return this.finalUsage;
     }
     const sum = (key: keyof Tokens) =>
-      [...this.usageByMessage.values()].reduce((total, usage) => total + usage[key], 0);
+      [
+        ...this.usageByMessage.values(),
+      ].reduce((total, usage) => total + usage[key], 0);
 
     return {
       in: sum('in'),
@@ -336,7 +380,13 @@ export class ClaudeStream {
 }
 
 /** The only tools the runner hands to the agent, whatever the backend asks for: file tools, scoped to the worktree. */
-export const AGENT_TOOLS: readonly string[] = ['Read', 'Grep', 'Glob', 'Edit', 'Write'];
+export const AGENT_TOOLS: readonly string[] = [
+  'Read',
+  'Grep',
+  'Glob',
+  'Edit',
+  'Write',
+];
 
 /** Folders that hold credentials; the agent never reads or writes them, whatever else is allowed. */
 const SECRET_DIRS = [
@@ -374,7 +424,10 @@ const SECRET_FILES = [
 ];
 
 /** What the agent never touches, whatever the list says: the git folder, or the `.git` file of a worktree. */
-const GIT_PATHS = ['.git', '.git/**'];
+const GIT_PATHS = [
+  '.git',
+  '.git/**',
+];
 
 /** A path rule anchored at the filesystem root (`//`), which is how Claude Code spells an absolute path. */
 const absolute = (path: string, suffix = '/**') => `/${path}${suffix}`;
@@ -397,8 +450,16 @@ export const claudeScope = (
   home = homedir(),
   allow?: string[],
   secrets: string[] = [],
-): { allowed: string[]; denied: string[] } => {
-  const roots = [...new Set([cwd, realPath(cwd)])];
+): {
+  allowed: string[];
+  denied: string[];
+} => {
+  const roots = [
+    ...new Set([
+      cwd,
+      realPath(cwd),
+    ]),
+  ];
   const scoped = (tool: string) => roots.map((root) => `${tool}(${absolute(root)})`);
   const allowed = new Set<string>();
 
@@ -421,8 +482,18 @@ export const claudeScope = (
     }
   }
 
-  const homes = [...new Set([home, realPath(home)])];
-  const fileTools = ['Read', 'Edit', 'Grep', 'Glob'];
+  const homes = [
+    ...new Set([
+      home,
+      realPath(home),
+    ]),
+  ];
+  const fileTools = [
+    'Read',
+    'Edit',
+    'Grep',
+    'Glob',
+  ];
   const denied = homes.flatMap((root) => [
     ...SECRET_DIRS.flatMap((dir) =>
       fileTools.map((tool) => `${tool}(${absolute(join(root, dir))})`),
@@ -433,18 +504,35 @@ export const claudeScope = (
   ]);
 
   // The files of this runner's own home (its real config and lock, wherever `MERGEWRIGHT_HOME` points).
-  const secretFiles = [...new Set(secrets.flatMap((file) => [file, realPath(file)]))].flatMap(
-    (file) => fileTools.map((tool) => `${tool}(${absolute(file, '')})`),
-  );
+  const secretFiles = [
+    ...new Set(
+      secrets.flatMap((file) => [
+        file,
+        realPath(file),
+      ]),
+    ),
+  ].flatMap((file) => fileTools.map((tool) => `${tool}(${absolute(file, '')})`));
 
   // The floor: the git folder, for every file tool, with or without a list.
   const gitDenied = roots.flatMap((root) =>
-    ['Read', 'Edit', 'Grep', 'Glob'].flatMap((tool) =>
-      GIT_PATHS.map((path) => `${tool}(${absolute(root, `/${path}`)})`),
-    ),
+    [
+      'Read',
+      'Edit',
+      'Grep',
+      'Glob',
+    ].flatMap((tool) => GIT_PATHS.map((path) => `${tool}(${absolute(root, `/${path}`)})`)),
   );
 
-  return { allowed: [...allowed], denied: [...denied, ...secretFiles, ...gitDenied] };
+  return {
+    allowed: [
+      ...allowed,
+    ],
+    denied: [
+      ...denied,
+      ...secretFiles,
+      ...gitDenied,
+    ],
+  };
 };
 
 export const claudeArgs = (
@@ -476,7 +564,12 @@ export const claudeArgs = (
     allowed.join(','),
     '--disallowed-tools',
     denied.join(','),
-    ...(request.model ? ['--model', request.model] : []),
+    ...(request.model
+      ? [
+          '--model',
+          request.model,
+        ]
+      : []),
   ];
 };
 
@@ -498,7 +591,9 @@ export const runClaude: RunClaude = async (request) => {
     killGroup(subprocess.pid);
     leaving ??= waitGroupExit(subprocess.pid);
   };
-  request.signal.addEventListener('abort', terminate, { once: true });
+  request.signal.addEventListener('abort', terminate, {
+    once: true,
+  });
   if (request.signal.aborted) {
     terminate();
   }
@@ -532,8 +627,16 @@ export const runClaude: RunClaude = async (request) => {
   const tools = stream.tools;
   const tokens = {
     tokens: stream.tokens,
-    ...(stream.usage ? { usage: stream.usage } : {}),
-    ...(tools.length > 0 ? { tools } : {}),
+    ...(stream.usage
+      ? {
+          usage: stream.usage,
+        }
+      : {}),
+    ...(tools.length > 0
+      ? {
+          tools,
+        }
+      : {}),
   };
 
   if (budgetExceeded) {
@@ -551,7 +654,11 @@ export const runClaude: RunClaude = async (request) => {
     };
   }
   if (stream.finalText !== null) {
-    return { status: 'completed', text: stream.finalText, ...tokens };
+    return {
+      status: 'completed',
+      text: stream.finalText,
+      ...tokens,
+    };
   }
 
   return {

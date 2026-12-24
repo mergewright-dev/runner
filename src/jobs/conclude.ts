@@ -21,8 +21,13 @@ export const hasConflictMarker = (content: string): boolean =>
     );
 
 type GlobToken =
-  | { kind: 'literal'; char: string }
-  | { kind: 'one' | 'star' | 'deep' | 'deepSlash' };
+  | {
+      kind: 'literal';
+      char: string;
+    }
+  | {
+      kind: 'one' | 'star' | 'deep' | 'deepSlash';
+    };
 
 const MAX_GLOB_CHARS = 1_000;
 const MAX_PATH_CHARS = 4_096;
@@ -31,19 +36,30 @@ const globTokens = (glob: string): GlobToken[] => {
   const tokens: GlobToken[] = [];
   for (let at = 0; at < glob.length; ) {
     if (glob.startsWith('**/', at)) {
-      tokens.push({ kind: 'deepSlash' });
+      tokens.push({
+        kind: 'deepSlash',
+      });
       at += 3;
     } else if (glob.startsWith('**', at)) {
-      tokens.push({ kind: 'deep' });
+      tokens.push({
+        kind: 'deep',
+      });
       at += 2;
     } else if (glob[at] === '*') {
-      tokens.push({ kind: 'star' });
+      tokens.push({
+        kind: 'star',
+      });
       at += 1;
     } else if (glob[at] === '?') {
-      tokens.push({ kind: 'one' });
+      tokens.push({
+        kind: 'one',
+      });
       at += 1;
     } else {
-      tokens.push({ kind: 'literal', char: glob[at] as string });
+      tokens.push({
+        kind: 'literal',
+        char: glob[at] as string,
+      });
       at += 1;
     }
   }
@@ -136,7 +152,12 @@ const worktreeChanges = async (ctx: JobContext, worktree: string): Promise<strin
     await git(ctx.exec, worktree, 'ls-files', '--others', '--exclude-standard', '-z'),
   );
 
-  return [...new Set([...edited, ...untracked])].sort();
+  return [
+    ...new Set([
+      ...edited,
+      ...untracked,
+    ]),
+  ].sort();
 };
 
 /**
@@ -171,7 +192,9 @@ const applyRenames = async (
         await rm(source);
         ctx.log(`rename ${from} -> ${to}: removed ${from}`);
       } else {
-        await mkdir(dirname(target), { recursive: true });
+        await mkdir(dirname(target), {
+          recursive: true,
+        });
         await rename(source, target);
         ctx.log(`rename ${from} -> ${to}: moved`);
       }
@@ -225,41 +248,89 @@ export const concludeMerge = async (
         `conflicted: ${show(conflicted)}; accepted: ${show(accepted)}; refused: ${show(touched)}`,
       );
 
-      const left = await withMarkers(worktree, [...conflicted, ...accepted]);
+      const left = await withMarkers(worktree, [
+        ...conflicted,
+        ...accepted,
+      ]);
       if (left.length > 0) {
         ctx.log(`conflict markers left in ${left.join(', ')}; merge kept open`);
 
-        return { ok: true, output: { status: 'unresolved', files: left } };
+        return {
+          ok: true,
+          output: {
+            status: 'unresolved',
+            files: left,
+          },
+        };
       }
 
       if (touched.length > 0) {
         ctx.log(`files without conflict were changed: ${touched.join(', ')}; merge kept open`);
 
-        return { ok: true, output: { status: 'unresolved', files: [], touched } };
+        return {
+          ok: true,
+          output: {
+            status: 'unresolved',
+            files: [],
+            touched,
+          },
+        };
       }
 
-      const staged = [...conflicted, ...accepted];
+      const staged = [
+        ...conflicted,
+        ...accepted,
+      ];
       if (staged.length > 0) {
         await git(ctx.exec, worktree, '--literal-pathspecs', 'add', '--all', '--', ...staged);
       }
-      const commit = await ctx.exec('git', ['commit', '--no-edit'], { cwd: worktree });
+      const commit = await ctx.exec(
+        'git',
+        [
+          'commit',
+          '--no-edit',
+        ],
+        {
+          cwd: worktree,
+        },
+      );
       if (commit.exitCode !== 0) {
         ctx.log(`merge commit refused: ${commit.output}`);
 
-        return failure('commit_rejected', { message: commit.output.slice(-MAX_REJECTION_CHARS) });
+        return failure('commit_rejected', {
+          message: commit.output.slice(-MAX_REJECTION_CHARS),
+        });
       }
     } else {
       const changed = await worktreeChanges(ctx, worktree);
       if (changed.length > 0) {
         const left = await withMarkers(worktree, changed);
         if (left.length > 0) {
-          return { ok: true, output: { status: 'unresolved', files: left } };
+          return {
+            ok: true,
+            output: {
+              status: 'unresolved',
+              files: left,
+            },
+          };
         }
 
         await git(ctx.exec, worktree, 'add', '--all');
-        const amend = await ctx.exec('git', ['commit', '--amend', '--no-edit'], { cwd: worktree });
+        const amend = await ctx.exec(
+          'git',
+          [
+            'commit',
+            '--amend',
+            '--no-edit',
+          ],
+          {
+            cwd: worktree,
+          },
+        );
         if (amend.exitCode !== 0) {
-          return failure('commit_rejected', { message: amend.output.slice(-MAX_REJECTION_CHARS) });
+          return failure('commit_rejected', {
+            message: amend.output.slice(-MAX_REJECTION_CHARS),
+          });
         }
       }
     }

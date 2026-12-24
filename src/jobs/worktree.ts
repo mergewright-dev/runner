@@ -80,7 +80,16 @@ export const cleanInterrupted = async (executionId: number, ctx: JobContext): Pr
     return false;
   }
 
-  const top = await ctx.exec('git', ['rev-parse', '--show-toplevel'], { cwd: worktree });
+  const top = await ctx.exec(
+    'git',
+    [
+      'rev-parse',
+      '--show-toplevel',
+    ],
+    {
+      cwd: worktree,
+    },
+  );
   const root = top.exitCode === 0 ? await realPathOf(top.output.trim()) : null;
   if (root === null || root !== (await realPathOf(worktree))) {
     ctx.log('not a worktree of this runner; leaving it as it is');
@@ -103,7 +112,16 @@ export const cleanInterrupted = async (executionId: number, ctx: JobContext): Pr
 
   if (merging) {
     ctx.log('merge left open by an interrupted job; aborting it');
-    await ctx.exec('git', ['merge', '--abort'], { cwd: worktree });
+    await ctx.exec(
+      'git',
+      [
+        'merge',
+        '--abort',
+      ],
+      {
+        cwd: worktree,
+      },
+    );
   }
   ctx.log('cleaning what an interrupted job left in the worktree');
   await git(ctx.exec, worktree, 'reset', '--hard');

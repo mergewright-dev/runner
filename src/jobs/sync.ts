@@ -24,8 +24,16 @@ const lines = (text: string): string[] => (text === '' ? [] : text.split('\n'));
 const hunksOf = async (
   worktree: string,
   files: string[],
-): Promise<{ path: string; hunks: string[] }[]> => {
-  const result: { path: string; hunks: string[] }[] = [];
+): Promise<
+  {
+    path: string;
+    hunks: string[];
+  }[]
+> => {
+  const result: {
+    path: string;
+    hunks: string[];
+  }[] = [];
   let total = 0;
   for (const path of files) {
     const content = (await readFile(join(worktree, path), 'utf8').catch(() => '')).split('\n');
@@ -51,7 +59,10 @@ const hunksOf = async (
       hunks.push(hunk);
       start = end;
     }
-    result.push({ path, hunks });
+    result.push({
+      path,
+      hunks,
+    });
   }
 
   return result;
@@ -76,7 +87,9 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
     if ((await git(ctx.exec, worktree, 'status', '--porcelain')) !== '') {
       ctx.log('the worktree has uncommitted changes; refusing to merge');
 
-      return failure('unknown', { message: 'the worktree has uncommitted changes' });
+      return failure('unknown', {
+        message: 'the worktree has uncommitted changes',
+      });
     }
 
     ctx.log(`fetching ${base}`);
@@ -90,7 +103,11 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
 
       return {
         ok: true,
-        output: { status: 'up_to_date', base_sha: baseSha, branch_head: branchHead },
+        output: {
+          status: 'up_to_date',
+          base_sha: baseSha,
+          branch_head: branchHead,
+        },
       };
     }
 
@@ -106,7 +123,17 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
     );
 
     ctx.log(`merging ${base}`);
-    const merge = await ctx.exec('git', ['merge', '--no-edit', base], { cwd: worktree });
+    const merge = await ctx.exec(
+      'git',
+      [
+        'merge',
+        '--no-edit',
+        base,
+      ],
+      {
+        cwd: worktree,
+      },
+    );
 
     if (merge.exitCode === 0) {
       return {
@@ -128,13 +155,24 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
     const keep = payload.mode === 'keep_conflicts' && files.length > 0;
     const conflicts = keep ? await hunksOf(worktree, files) : [];
     if (!keep) {
-      await ctx.exec('git', ['merge', '--abort'], { cwd: worktree });
+      await ctx.exec(
+        'git',
+        [
+          'merge',
+          '--abort',
+        ],
+        {
+          cwd: worktree,
+        },
+      );
     }
 
     if (files.length === 0) {
       ctx.log(`merge refused: ${merge.output}`);
 
-      return failure('commit_rejected', { message: merge.output.slice(-MAX_REJECTION_CHARS) });
+      return failure('commit_rejected', {
+        message: merge.output.slice(-MAX_REJECTION_CHARS),
+      });
     }
 
     ctx.log(`conflict in ${files.length} file(s); merge ${keep ? 'kept open' : 'aborted'}`);
@@ -147,7 +185,12 @@ export const sync = async (payload: SyncPayload, ctx: JobContext): Promise<JobOu
         commits,
         base_sha: baseSha,
         branch_head: branchHead,
-        ...(keep ? { merge_in_progress: true, conflicts } : {}),
+        ...(keep
+          ? {
+              merge_in_progress: true,
+              conflicts,
+            }
+          : {}),
       },
     };
   } catch (error) {

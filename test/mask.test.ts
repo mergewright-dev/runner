@@ -3,13 +3,27 @@ import { createLineMasker, MASK, mask, maskDeep, registerSecret } from '../src/m
 
 describe('mask', () => {
   it.each([
-    ['ghp_abcdefghijklmnopqrstuvwxyz0123'],
-    ['github_pat_11ABCDEFG0123456789_abcdefghij'],
-    ['sk-ant-api03-abcdefghijklmnopqrstuvwxyz'],
-    ['pk_12345678_ABCDEFGHIJKLMNOPQRSTUV'],
-    ['AKIAIOSFODNN7EXAMPLE'],
-    ['xoxb-123456789012-abcdefghijkl'],
-    ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.SflKxwRJSMeKKF2QT4fw'],
+    [
+      'ghp_abcdefghijklmnopqrstuvwxyz0123',
+    ],
+    [
+      'github_pat_11ABCDEFG0123456789_abcdefghij',
+    ],
+    [
+      'sk-ant-api03-abcdefghijklmnopqrstuvwxyz',
+    ],
+    [
+      'pk_12345678_ABCDEFGHIJKLMNOPQRSTUV',
+    ],
+    [
+      'AKIAIOSFODNN7EXAMPLE',
+    ],
+    [
+      'xoxb-123456789012-abcdefghijkl',
+    ],
+    [
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.SflKxwRJSMeKKF2QT4fw',
+    ],
   ])('hides %s', (secret) => {
     expect(mask(`token=${secret} end`)).toBe(`token=${MASK} end`);
   });
@@ -37,20 +51,51 @@ describe('mask', () => {
 
   it('masks nested values', () => {
     const value = {
-      logs: ['ghp_abcdefghijklmnopqrstuvwxyz0123'],
-      output: { n: 1, text: 'Bearer x' },
+      logs: [
+        'ghp_abcdefghijklmnopqrstuvwxyz0123',
+      ],
+      output: {
+        n: 1,
+        text: 'Bearer x',
+      },
     };
 
-    expect(maskDeep(value)).toEqual({ logs: [MASK], output: { n: 1, text: `Bearer ${MASK}` } });
+    expect(maskDeep(value)).toEqual({
+      logs: [
+        MASK,
+      ],
+      output: {
+        n: 1,
+        text: `Bearer ${MASK}`,
+      },
+    });
   });
 
   it.each([
-    ['GITHUB_TOKEN=abc123', `GITHUB_TOKEN=${MASK}`],
-    ['export DB_PASSWORD="hunter two"', `export DB_PASSWORD=${MASK}`],
-    ['password: swordfish', `password: ${MASK}`],
-    ['{"api_key": "k-123"}', `{"api_key": ${MASK}}`],
-    ['STRIPE_SECRET=abc; next', `STRIPE_SECRET=${MASK}; next`],
-    ['Authorization: Basic dXNlcjpwYXNz', `Authorization: Basic ${MASK}`],
+    [
+      'GITHUB_TOKEN=abc123',
+      `GITHUB_TOKEN=${MASK}`,
+    ],
+    [
+      'export DB_PASSWORD="hunter two"',
+      `export DB_PASSWORD=${MASK}`,
+    ],
+    [
+      'password: swordfish',
+      `password: ${MASK}`,
+    ],
+    [
+      '{"api_key": "k-123"}',
+      `{"api_key": ${MASK}}`,
+    ],
+    [
+      'STRIPE_SECRET=abc; next',
+      `STRIPE_SECRET=${MASK}; next`,
+    ],
+    [
+      'Authorization: Basic dXNlcjpwYXNz',
+      `Authorization: Basic ${MASK}`,
+    ],
   ])('hides the value of %s', (text, expected) => {
     expect(mask(text)).toBe(expected);
   });
@@ -76,7 +121,11 @@ describe('mask', () => {
   });
 
   it('hides a registered secret in any format, and forgets it afterwards', () => {
-    const value = ['runner', 'token', '12345678'].join('-');
+    const value = [
+      'runner',
+      'token',
+      '12345678',
+    ].join('-');
     const forget = registerSecret(value);
 
     expect(mask(`sent ${value} to the backend`)).toBe(`sent ${MASK} to the backend`);

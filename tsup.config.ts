@@ -1,9 +1,15 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/main.ts'],
-  format: ['esm'],
+  entry: [
+    'src/main.ts',
+  ],
+  format: [
+    'esm',
+  ],
   target: 'node22',
   clean: true,
-  banner: { js: '#!/usr/bin/env node' },
+  banner: {
+    js: '#!/usr/bin/env node',
+  },
 });

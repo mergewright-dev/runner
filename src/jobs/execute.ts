@@ -13,15 +13,33 @@ type Executor<S extends z.ZodType> = {
 };
 
 const executor = <S extends z.ZodType>(schema: S, run: Executor<S>['run']): Executor<z.ZodType> =>
-  ({ schema, run }) as Executor<z.ZodType>;
+  ({
+    schema,
+    run,
+  }) as Executor<z.ZodType>;
 
 /** A closed table: a type the backend sends is looked up here, never on an object that has `constructor`. */
 const executors = new Map<string, Executor<z.ZodType>>([
-  ['prepare', executor(prepareSchema, prepare)],
-  ['agent', executor(agentSchema, agent)],
-  ['checks', executor(checksSchema, checks)],
-  ['publish', executor(publishSchema, publish)],
-  ['sync', executor(syncSchema, sync)],
+  [
+    'prepare',
+    executor(prepareSchema, prepare),
+  ],
+  [
+    'agent',
+    executor(agentSchema, agent),
+  ],
+  [
+    'checks',
+    executor(checksSchema, checks),
+  ],
+  [
+    'publish',
+    executor(publishSchema, publish),
+  ],
+  [
+    'sync',
+    executor(syncSchema, sync),
+  ],
 ]);
 
 /** Validates the payload, runs the executor of the job type and turns unexpected errors into `unknown`. */

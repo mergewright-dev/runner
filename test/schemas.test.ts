@@ -11,65 +11,175 @@ const prepare = (overrides: object) => ({
 
 describe('prepareSchema', () => {
   it.each([
-    ['https://github.com/acme/app.git'],
-    ['https://github.com/acme/app'],
-    ['git@github.com:acme/app.git'],
-    ['git@gitlab.com:group/sub/app'],
+    [
+      'https://github.com/acme/app.git',
+    ],
+    [
+      'https://github.com/acme/app',
+    ],
+    [
+      'git@github.com:acme/app.git',
+    ],
+    [
+      'git@gitlab.com:group/sub/app',
+    ],
   ])('accepts the repo_url %s', (repo_url) => {
-    expect(prepareSchema.safeParse(prepare({ repo_url })).success).toBe(true);
+    expect(
+      prepareSchema.safeParse(
+        prepare({
+          repo_url,
+        }),
+      ).success,
+    ).toBe(true);
   });
 
   it.each([
-    ['--upload-pack=touch /tmp/pwned'],
-    ['-x'],
-    ['ext::sh -c touch% /tmp/pwned'],
-    ['file:///etc'],
-    ['/local/path'],
-    ['http://github.com/acme/app'],
-    ['ssh://git@github.com/acme/app'],
-    ['https://github.com/acme/app\n--upload-pack=x'],
-    ['https://github.com/acme/app --upload-pack=x'],
-    ['git@github.com:-x/app'],
-    ['git@-oProxyCommand=x:acme/app'],
+    [
+      '--upload-pack=touch /tmp/pwned',
+    ],
+    [
+      '-x',
+    ],
+    [
+      'ext::sh -c touch% /tmp/pwned',
+    ],
+    [
+      'file:///etc',
+    ],
+    [
+      '/local/path',
+    ],
+    [
+      'http://github.com/acme/app',
+    ],
+    [
+      'ssh://git@github.com/acme/app',
+    ],
+    [
+      'https://github.com/acme/app\n--upload-pack=x',
+    ],
+    [
+      'https://github.com/acme/app --upload-pack=x',
+    ],
+    [
+      'git@github.com:-x/app',
+    ],
+    [
+      'git@-oProxyCommand=x:acme/app',
+    ],
   ])('refuses the repo_url %s', (repo_url) => {
-    expect(prepareSchema.safeParse(prepare({ repo_url })).success).toBe(false);
+    expect(
+      prepareSchema.safeParse(
+        prepare({
+          repo_url,
+        }),
+      ).success,
+    ).toBe(false);
   });
 
   it.each([
-    ['--upload-pack=x'],
-    ['-x'],
-    ['a..b'],
-    ['feat/../x'],
-    ['feat\nx'],
-    ['feat\u0000x'],
-    ['feat x'],
-    ['~x'],
-    ['^x'],
+    [
+      '--upload-pack=x',
+    ],
+    [
+      '-x',
+    ],
+    [
+      'a..b',
+    ],
+    [
+      'feat/../x',
+    ],
+    [
+      'feat\nx',
+    ],
+    [
+      'feat\u0000x',
+    ],
+    [
+      'feat x',
+    ],
+    [
+      '~x',
+    ],
+    [
+      '^x',
+    ],
   ])('refuses the branch %s', (branch) => {
-    expect(prepareSchema.safeParse(prepare({ branch })).success).toBe(false);
-    expect(prepareSchema.safeParse(prepare({ base_branch: branch })).success).toBe(false);
+    expect(
+      prepareSchema.safeParse(
+        prepare({
+          branch,
+        }),
+      ).success,
+    ).toBe(false);
+    expect(
+      prepareSchema.safeParse(
+        prepare({
+          base_branch: branch,
+        }),
+      ).success,
+    ).toBe(false);
   });
 
   it('refuses a branch equal to the base branch', () => {
-    expect(prepareSchema.safeParse(prepare({ branch: 'main', base_branch: 'main' })).success).toBe(
-      false,
-    );
+    expect(
+      prepareSchema.safeParse(
+        prepare({
+          branch: 'main',
+          base_branch: 'main',
+        }),
+      ).success,
+    ).toBe(false);
   });
 
   it('accepts ordinary branch names', () => {
-    expect(prepareSchema.safeParse(prepare({ branch: 'release/1.2.x_a-b' })).success).toBe(true);
+    expect(
+      prepareSchema.safeParse(
+        prepare({
+          branch: 'release/1.2.x_a-b',
+        }),
+      ).success,
+    ).toBe(true);
   });
 });
 
 describe('other refs', () => {
   it('refuses a base_ref that looks like an option', () => {
-    const agent = { execution_id: 1, prompt: 'p', tools: ['Read'], max_tokens: 1 };
+    const agent = {
+      execution_id: 1,
+      prompt: 'p',
+      tools: [
+        'Read',
+      ],
+      max_tokens: 1,
+    };
 
-    expect(agentSchema.safeParse({ ...agent, base_ref: '--output=/tmp/x' }).success).toBe(false);
-    expect(agentSchema.safeParse({ ...agent, base_ref: 'a1b2c3d' }).success).toBe(true);
-    expect(syncSchema.safeParse({ execution_id: 1, base_branch: '-x' }).success).toBe(false);
     expect(
-      publishSchema.safeParse({ execution_id: 1, base_branch: '-x', title: 't', body: '' }).success,
+      agentSchema.safeParse({
+        ...agent,
+        base_ref: '--output=/tmp/x',
+      }).success,
+    ).toBe(false);
+    expect(
+      agentSchema.safeParse({
+        ...agent,
+        base_ref: 'a1b2c3d',
+      }).success,
+    ).toBe(true);
+    expect(
+      syncSchema.safeParse({
+        execution_id: 1,
+        base_branch: '-x',
+      }).success,
+    ).toBe(false);
+    expect(
+      publishSchema.safeParse({
+        execution_id: 1,
+        base_branch: '-x',
+        title: 't',
+        body: '',
+      }).success,
     ).toBe(false);
   });
 });

@@ -56,10 +56,15 @@ const resolveToken = async (
 
 /** One light, read-only call that proves the backend is reachable and the token is accepted. */
 export const checkBackend = async (
-  config: { url: string; token: string },
+  config: {
+    url: string;
+    token: string;
+  },
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> => {
-  await createApi(config, fetchImpl).removableWorktrees([1]);
+  await createApi(config, fetchImpl).removableWorktrees([
+    1,
+  ]);
 };
 
 export const login = async (
@@ -74,7 +79,10 @@ export const login = async (
 ): Promise<void> => {
   assertSecureUrl(options.url);
   const token = await resolveToken(options, env, readStdin, print);
-  const config = { url: options.url, token };
+  const config = {
+    url: options.url,
+    token,
+  };
 
   let unverified: string | null = null;
   try {

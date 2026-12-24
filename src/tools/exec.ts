@@ -130,12 +130,17 @@ export const exec: Exec = async (command, args, options = {}) => {
     maxBuffer: MAX_BUFFER_CHARS,
     stripFinalNewline: true,
     extendEnv: !options.cleanEnv,
-    env: { GIT_TERMINAL_PROMPT: '0', ...options.env },
+    env: {
+      GIT_TERMINAL_PROMPT: '0',
+      ...options.env,
+    },
   });
 
   const untrack = trackGroup(subprocess.pid);
   const stop = () => killGroup(subprocess.pid);
-  options.signal?.addEventListener('abort', stop, { once: true });
+  options.signal?.addEventListener('abort', stop, {
+    once: true,
+  });
   // The time limit stops the whole group, and escalates to SIGKILL: a child that keeps the output
   // open would otherwise keep the command from ever ending.
   let timedOut = false;
@@ -152,7 +157,9 @@ export const exec: Exec = async (command, args, options = {}) => {
   let result: Awaited<typeof subprocess>;
   try {
     if (options.onLine) {
-      for await (const line of subprocess.iterable({ from: 'all' })) {
+      for await (const line of subprocess.iterable({
+        from: 'all',
+      })) {
         options.onLine(line);
       }
     }
@@ -196,7 +203,13 @@ export const run = async (
 ): Promise<string> => {
   const result = await execImpl(command, args, options);
   if (result.exitCode !== 0) {
-    throw new CommandError([command, ...args].join(' '), result);
+    throw new CommandError(
+      [
+        command,
+        ...args,
+      ].join(' '),
+      result,
+    );
   }
 
   return result.output.trim();
