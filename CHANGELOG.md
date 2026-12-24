@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.13.2
+
+### Patch Changes
+
+- 2ae1516: Reformat the source, with no change in behavior.
+
 ## 0.13.1
 
 ### Patch Changes
