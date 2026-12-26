@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.13.3
+
+### Patch Changes
+
+- 4e64ef0: Treat `.env.example` and the like as templates: they can be deleted like any allowed file, and a secret added to one is never committed.
+
 ## 0.13.2
 
 ### Patch Changes
