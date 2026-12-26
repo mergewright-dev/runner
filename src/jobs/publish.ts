@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { holdsSecret, mask } from '../mask/mask.js';
 import { CommandError, run } from '../tools/exec.js';
 import { git, gitRemote, gitSucceeds, NETWORK_TIMEOUT_MS } from '../tools/git.js';
+import { isEnvTemplate } from './delete.js';
 import type { PublishPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
 import { requireWorktree, staysInside } from './worktree.js';
@@ -15,7 +16,25 @@ const MAX_SCANNED_BYTES = 1_000_000;
 
 /** `.env` and `.env.local` hold secrets; `.env.example` and the like are the template. */
 const isEnvFile = (path: string): boolean =>
-  /^\.env(\..+)?$/.test(basename(path)) && !/\.(example|sample|dist|template)$/.test(path);
+  /^\.env(\..+)?$/.test(basename(path)) && !isEnvTemplate(basename(path));
+
+/** The environment templates already tracked whose added lines look like holding a secret. */
+const templatesWithSecrets = async (ctx: JobContext, worktree: string): Promise<string[]> => {
+  const changed = await git(ctx.exec, worktree, 'diff', '--name-only', '-z', 'HEAD');
+  const found: string[] = [];
+  for (const path of changed.split('\0').filter((name) => isEnvTemplate(basename(name)))) {
+    const diff = await git(ctx.exec, worktree, 'diff', '--unified=0', 'HEAD', '--', path);
+    const added = diff
+      .split('\n')
+      .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+      .join('\n');
+    if (holdsSecret(added)) {
+      found.push(path);
+    }
+  }
+
+  return found;
+};
 
 /** The new files that look like they hold a secret: by their name or by a token or key inside. */
 const newFilesWithSecrets = async (ctx: JobContext, worktree: string): Promise<string[]> => {
@@ -77,7 +96,10 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
       ctx.log(`wrote ${path}`);
     }
 
-    const leaking = await newFilesWithSecrets(ctx, worktree);
+    const leaking = [
+      ...(await newFilesWithSecrets(ctx, worktree)),
+      ...(await templatesWithSecrets(ctx, worktree)),
+    ];
     if (leaking.length > 0) {
       const message = `refusing to commit: ${leaking.join(', ')} look(s) like holding a secret`;
       ctx.log(message);

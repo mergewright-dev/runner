@@ -1862,6 +1862,37 @@ describe('publish', () => {
     expect(await gitIn(origin, 'branch', '--list', 'mergewright/task-1')).toBe('');
   });
 
+  it('refuses to commit a secret added to a tracked environment template', async () => {
+    const { ctx, origin, worktree } = await prepared({
+      exec: withFakeGh(() => ({
+        exitCode: 0,
+        output: '',
+      })),
+    });
+    await writeFile(join(worktree, '.env.example'), 'APP_KEY=\n');
+    await gitIn(worktree, 'add', '--all');
+    await gitIn(worktree, 'commit', '--message', 'chore: add the template');
+    // Built in pieces so the pre-push scan does not flag this file.
+    const token = [
+      'ghp',
+      '_',
+      'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8',
+    ].join('');
+    await writeFile(join(worktree, '.env.example'), `APP_KEY=\nGITHUB_TOKEN=${token}\n`);
+
+    const outcome = await executeJob(job('publish', payload), ctx);
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      error_reason: 'invalid_output',
+      output: {
+        message: expect.stringContaining('.env.example'),
+      },
+    });
+    expect(JSON.stringify(outcome)).not.toContain(token);
+    expect(await gitIn(origin, 'branch', '--list', 'mergewright/task-1')).toBe('');
+  });
+
   it('reports a failing gh as host_error', async () => {
     const exec = withFakeGh((args) =>
       args[1] === 'list'

@@ -23,6 +23,10 @@ const SECRET_FILES = [
   '.pypirc',
 ];
 
+/** A committed template of the environment, with names and no values: not a secret file. */
+export const isEnvTemplate = (name: string): boolean =>
+  /^\.env(\..+)?\.(example|sample|dist|template)$/.test(name);
+
 const PROTECTED_FOLDERS = [
   '.git',
   '.husky',
@@ -50,7 +54,7 @@ const judge = async (
     path.includes('\0') ||
     segments.some((segment) => segment === '' || segment === '.' || segment === '..') ||
     segments.some((segment) => PROTECTED_FOLDERS.includes(segment.toLowerCase())) ||
-    SECRET_FILES.some((glob) => matchesGlob(glob, name)) ||
+    (SECRET_FILES.some((glob) => matchesGlob(glob, name)) && !isEnvTemplate(name)) ||
     !allow.some((glob) => matchesGlob(glob, path))
   ) {
     return 'refused';
