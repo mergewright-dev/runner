@@ -1,4 +1,7 @@
-import { CommandError, type Exec, run } from './exec.js';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CommandError, type Exec, type ExecResult, run } from './exec.js';
 
 /** How long a command that talks to the network (clone, fetch, push, `gh`) may take before it is stopped. */
 export const NETWORK_TIMEOUT_MS = 20 * 60_000;
@@ -88,4 +91,80 @@ export const changedFiles = async (
       ...untracked,
     ]),
   ].sort();
+};
+
+type TraceEvent = {
+  event?: string;
+  sid?: string;
+  child_id?: number;
+  child_class?: string;
+  hook_name?: string;
+  code?: number;
+};
+
+/** The hook that failed, as the trace of one git command tells it; null when no hook of its own did. */
+const failedHook = (trace: string): string | null => {
+  const events = trace.split('\n').flatMap((line): TraceEvent[] => {
+    try {
+      return [
+        JSON.parse(line) as TraceEvent,
+      ];
+    } catch {
+      return [];
+    }
+  });
+  // The git commands a hook runs write to the same trace, under longer ids.
+  const own = events.filter((event) => event.sid === events[0]?.sid);
+  const hooks = own.filter(
+    (event) => event.event === 'child_start' && event.child_class === 'hook',
+  );
+
+  return (
+    hooks.find((hook) =>
+      own.some(
+        (exit) => exit.event === 'child_exit' && exit.child_id === hook.child_id && exit.code !== 0,
+      ),
+    )?.hook_name ?? null
+  );
+};
+
+/** `git commit`, saying which hook of the repository refused it. */
+export const gitCommit = async (
+  execImpl: Exec,
+  cwd: string,
+  message: string,
+): Promise<
+  ExecResult & {
+    refusedBy: string | null;
+  }
+> => {
+  const folder = await mkdtemp(join(tmpdir(), 'mergewright-trace-'));
+  const trace = join(folder, 'commit.json');
+  try {
+    const result = await execImpl(
+      'git',
+      [
+        'commit',
+        '--message',
+        message,
+      ],
+      {
+        cwd,
+        env: {
+          GIT_TRACE2_EVENT: trace,
+        },
+      },
+    );
+
+    return {
+      ...result,
+      refusedBy:
+        result.exitCode === 0 ? null : failedHook(await readFile(trace, 'utf8').catch(() => '')),
+    };
+  } finally {
+    await rm(folder, {
+      recursive: true,
+      force: true,
+    });
+  }
 };

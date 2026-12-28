@@ -1778,10 +1778,40 @@ describe('publish', () => {
       error_reason: 'commit_rejected',
       output: {
         message: expect.stringContaining('subject must be type: subject'),
+        hook: 'commit-msg',
       },
     });
     expect(calls).toEqual([]);
     expect(await gitIn(origin, 'branch', '--list', 'mergewright/task-1')).toBe('');
+  });
+
+  it('names pre-commit when the check on the files is what refused the commit', async () => {
+    const { ctx, worktree } = await prepared();
+    await writeFile(join(worktree, 'feature.txt'), 'x');
+    const hook = join(worktree, '.git-hooks');
+    await mkdir(hook, {
+      recursive: true,
+    });
+    // The git command inside the hook writes to the same trace and must not be taken for the commit.
+    await writeFile(
+      join(hook, 'pre-commit'),
+      '#!/bin/sh\ngit status --short\necho "docs are wrong"\nexit 1\n',
+      {
+        mode: 0o755,
+      },
+    );
+    await gitIn(worktree, 'config', 'core.hooksPath', hook);
+
+    const outcome = await executeJob(job('publish', payload), ctx);
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      error_reason: 'commit_rejected',
+      output: {
+        message: expect.stringContaining('docs are wrong'),
+        hook: 'pre-commit',
+      },
+    });
   });
 
   it('refuses to publish from the base branch or a detached HEAD, without pushing', async () => {

@@ -2,7 +2,7 @@ import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { holdsSecret, mask } from '../mask/mask.js';
 import { CommandError, run } from '../tools/exec.js';
-import { git, gitRemote, gitSucceeds, NETWORK_TIMEOUT_MS } from '../tools/git.js';
+import { git, gitCommit, gitRemote, gitSucceeds, NETWORK_TIMEOUT_MS } from '../tools/git.js';
 import { isEnvTemplate } from './delete.js';
 import type { PublishPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
@@ -113,22 +113,17 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
     if (!(await gitSucceeds(ctx.exec, worktree, 'diff', '--cached', '--quiet'))) {
       ctx.log('committing changes');
       const message = payload.commit_message ?? payload.title;
-      const commit = await ctx.exec(
-        'git',
-        [
-          'commit',
-          '--message',
-          message,
-        ],
-        {
-          cwd: worktree,
-        },
-      );
+      const commit = await gitCommit(ctx.exec, worktree, message);
       if (commit.exitCode !== 0) {
         ctx.log(`commit refused: ${commit.output}`);
 
         return failure('commit_rejected', {
           message: mask(commit.output).slice(-MAX_REJECTION_CHARS),
+          ...(commit.refusedBy === null
+            ? {}
+            : {
+                hook: commit.refusedBy,
+              }),
         });
       }
     }
