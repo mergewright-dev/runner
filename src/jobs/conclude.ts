@@ -1,10 +1,9 @@
-import { access, mkdir, readFile, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { CommandError } from '../tools/exec.js';
 import { changedFiles, git, gitDiff, gitSucceeds } from '../tools/git.js';
 import type { SyncPayload } from './schemas.js';
 import { failure, type JobContext, type JobOutcome } from './types.js';
-import { staysInside } from './worktree.js';
 
 const MAX_COMMITS = 50;
 const MAX_REJECTION_CHARS = 4_000;
@@ -127,16 +126,6 @@ const withMarkers = async (worktree: string, paths: string[]): Promise<string[]>
   return found;
 };
 
-const exists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 const show = (paths: string[]): string => paths.join(', ') || '-';
 
 const nulSeparated = (text: string): string[] => text.split('\0').filter((name) => name !== '');
@@ -161,54 +150,10 @@ const worktreeChanges = async (ctx: JobContext, worktree: string): Promise<strin
 };
 
 /**
- * Applies the renames the backend sent, only between allowed paths that are not in conflict. With
- * both files in the worktree the old one is removed; with only the old one, it is moved; without
- * the old one nothing happens, so running it again changes nothing.
- */
-const applyRenames = async (
-  payload: SyncPayload,
-  ctx: JobContext,
-  worktree: string,
-  permitted: (path: string) => boolean,
-): Promise<void> => {
-  for (const { from, to } of payload.renames) {
-    if (from === to || !permitted(from) || !permitted(to)) {
-      ctx.log(`rename ${from} -> ${to} ignored: outside the allowed paths`);
-      continue;
-    }
-
-    const source = join(worktree, from);
-    const target = join(worktree, to);
-    if (!(await exists(source))) {
-      continue;
-    }
-    if (!(await staysInside(worktree, source)) || !(await staysInside(worktree, target))) {
-      ctx.log(`rename ${from} -> ${to} ignored: it resolves outside the worktree`);
-      continue;
-    }
-
-    try {
-      if (await exists(target)) {
-        await rm(source);
-        ctx.log(`rename ${from} -> ${to}: removed ${from}`);
-      } else {
-        await mkdir(dirname(target), {
-          recursive: true,
-        });
-        await rename(source, target);
-        ctx.log(`rename ${from} -> ${to}: moved`);
-      }
-    } catch (error) {
-      ctx.log(`rename ${from} -> ${to} failed: ${String(error)}`);
-    }
-  }
-};
-
-/**
  * Closes a merge the agent resolved, without deciding anything: it refuses leftover markers and
- * changes outside the conflict that the backend did not allow, commits the merge and returns what
- * the branch changed against the base branch. Run again after the merge is committed, it amends the
- * commit with what changed in the worktree since.
+ * changes outside the conflict, commits the merge and returns what the branch changed against the
+ * base branch. Run again after the merge is committed, it amends the commit with what changed in the
+ * worktree since.
  */
 export const concludeMerge = async (
   payload: SyncPayload,
@@ -232,26 +177,13 @@ export const concludeMerge = async (
       payload.conflicted.length > 0
         ? payload.conflicted
         : lines(await git(ctx.exec, worktree, 'diff', '--name-only', '--diff-filter=U'));
-    const isAllowed = (path: string): boolean =>
-      payload.allowed.some((glob) => matchesGlob(glob, path));
-
-    const permitted = (path: string): boolean => isAllowed(path) && !conflicted.includes(path);
-
-    await applyRenames(payload, ctx, worktree, permitted);
 
     if (merging) {
       const changed = await worktreeChanges(ctx, worktree);
-      const outside = changed.filter((path) => !conflicted.includes(path));
-      const accepted = outside.filter(isAllowed);
-      const touched = outside.filter((path) => !isAllowed(path));
-      ctx.log(
-        `conflicted: ${show(conflicted)}; accepted: ${show(accepted)}; refused: ${show(touched)}`,
-      );
+      const touched = changed.filter((path) => !conflicted.includes(path));
+      ctx.log(`conflicted: ${show(conflicted)}; refused: ${show(touched)}`);
 
-      const left = await withMarkers(worktree, [
-        ...conflicted,
-        ...accepted,
-      ]);
+      const left = await withMarkers(worktree, conflicted);
       if (left.length > 0) {
         ctx.log(`conflict markers left in ${left.join(', ')}; merge kept open`);
 
@@ -277,12 +209,8 @@ export const concludeMerge = async (
         };
       }
 
-      const staged = [
-        ...conflicted,
-        ...accepted,
-      ];
-      if (staged.length > 0) {
-        await git(ctx.exec, worktree, '--literal-pathspecs', 'add', '--all', '--', ...staged);
+      if (conflicted.length > 0) {
+        await git(ctx.exec, worktree, '--literal-pathspecs', 'add', '--all', '--', ...conflicted);
       }
       const commit = await ctx.exec(
         'git',

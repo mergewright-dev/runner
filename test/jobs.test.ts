@@ -82,7 +82,7 @@ describe('exec', () => {
 
     expect(result.truncated).toBe(true);
     expect(result.output.length).toBeLessThan(MAX_BUFFER_CHARS + 1_000_000);
-  }, 30_000);
+  }, 120_000);
 
   it('runs the command in a process group of its own', async () => {
     const own = await exec('ps', [

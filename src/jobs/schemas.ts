@@ -101,17 +101,8 @@ export const syncSchema = z.object({
       'conclude',
     ])
     .default('merge'),
-  /** `conclude` only: the files in conflict, the globs accepted outside them and the renames to apply. */
+  /** `conclude` only: the files in conflict. */
   conflicted: z.array(relativePath).default([]),
-  allowed: z.array(z.string().min(1)).default([]),
-  renames: z
-    .array(
-      z.object({
-        from: relativePath,
-        to: relativePath,
-      }),
-    )
-    .default([]),
 });
 
 export type SyncPayload = z.infer<typeof syncSchema>;

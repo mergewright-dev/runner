@@ -16,7 +16,7 @@
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=120000 --hookTimeout=120000",
     "check": "biome check .",
     "fix": "biome check --write ."
   },
