@@ -1,5 +1,11 @@
 # @mergewright-dev/runner
 
+## 0.14.0
+
+### Minor Changes
+
+- 94e938c: O `publish` recusado pelo repositório diz em `output.hook` qual hook recusou o commit, para a esteira devolver à implementação o que o `pre-commit` reprova.
+
 ## 0.13.3
 
 ### Patch Changes
