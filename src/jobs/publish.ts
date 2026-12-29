@@ -153,11 +153,7 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
       '.[0].url // empty',
     );
     let prUrl: string;
-    if (existing !== '') {
-      prUrl = existing;
-      ctx.log(`updating ${prUrl}`);
-      await gh('pr', 'edit', prUrl, '--title', payload.title, '--body', payload.body);
-    } else {
+    if (existing === '') {
       ctx.log('opening pull request');
       prUrl = await gh(
         'pr',
@@ -171,6 +167,10 @@ export const publish = async (payload: PublishPayload, ctx: JobContext): Promise
         '--body',
         payload.body,
       );
+    } else {
+      prUrl = existing;
+      ctx.log(`updating ${prUrl}`);
+      await gh('pr', 'edit', prUrl, '--title', payload.title, '--body', payload.body);
     }
 
     if (payload.comment) {

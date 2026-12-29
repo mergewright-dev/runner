@@ -26,6 +26,26 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
+      "complexity": {
+        "noForEach": "error"
+      },
+      "correctness": {
+        "useExhaustiveDependencies": "error",
+        "useHookAtTopLevel": "error",
+        "useJsxKeyInIterable": "error"
+      },
+      "style": {
+        "noDefaultExport": "error",
+        "noInferrableTypes": "error",
+        "noNegationElse": "error",
+        "noParameterAssign": "error",
+        "noUselessElse": "error",
+        "useAsConstAssertion": "error",
+        "useCollapsedElseIf": "error",
+        "useConsistentArrayType": "error",
+        "useFragmentSyntax": "error",
+        "useSelfClosingElements": "error"
+      },
       "nursery": {
         "useConsistentFunctionStyle": {
           "level": "error",
@@ -50,6 +70,18 @@
     }
   },
   "overrides": [
+    {
+      "includes": [
+        "**/*.config.*"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDefaultExport": "off"
+          }
+        }
+      }
+    },
     {
       "includes": [
         "**/*.astro"

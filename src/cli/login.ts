@@ -36,13 +36,13 @@ const resolveToken = async (
   let token: string | undefined;
   if (options.tokenStdin) {
     token = (await readStdin()).trim();
-  } else if (options.token !== undefined) {
+  } else if (options.token === undefined) {
+    token = env[TOKEN_ENV]?.trim();
+  } else {
     print(
       '! --token stays in your shell history and is visible in `ps`. Prefer --token-stdin or the MERGEWRIGHT_TOKEN variable.',
     );
     token = options.token.trim();
-  } else {
-    token = env[TOKEN_ENV]?.trim();
   }
 
   if (!token) {
