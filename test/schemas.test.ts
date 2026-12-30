@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { agentSchema, prepareSchema, publishSchema, syncSchema } from '../src/jobs/schemas.js';
+import {
+  agentSchema,
+  checksSchema,
+  prepareSchema,
+  publishSchema,
+  syncSchema,
+} from '../src/jobs/schemas.js';
 
 const prepare = (overrides: object) => ({
   execution_id: 1,
@@ -141,6 +147,75 @@ describe('prepareSchema', () => {
         }),
       ).success,
     ).toBe(true);
+  });
+});
+
+describe('execution_id and timeout_s', () => {
+  const agent = {
+    prompt: 'p',
+    tools: [
+      'Read',
+    ],
+    max_tokens: 1,
+  };
+
+  it('lets the agent job go without execution_id', () => {
+    expect(agentSchema.safeParse(agent).success).toBe(true);
+  });
+
+  it('takes a positive integer timeout_s on the agent job', () => {
+    for (const [timeout, valid] of [
+      [
+        90,
+        true,
+      ],
+      [
+        0,
+        false,
+      ],
+      [
+        -5,
+        false,
+      ],
+      [
+        1.5,
+        false,
+      ],
+    ] as const) {
+      expect(
+        agentSchema.safeParse({
+          ...agent,
+          timeout_s: timeout,
+        }).success,
+      ).toBe(valid);
+    }
+  });
+
+  it('still requires execution_id on the other jobs', () => {
+    expect(
+      prepareSchema.safeParse({
+        repo_url: 'https://git.test/a.git',
+        base_branch: 'main',
+        branch: 'b',
+      }).success,
+    ).toBe(false);
+    expect(
+      checksSchema.safeParse({
+        commands: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      publishSchema.safeParse({
+        base_branch: 'main',
+        title: 't',
+        body: '',
+      }).success,
+    ).toBe(false);
+    expect(
+      syncSchema.safeParse({
+        base_branch: 'main',
+      }).success,
+    ).toBe(false);
   });
 });
 

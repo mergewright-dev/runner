@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { AGENT_TOOLS } from '../tools/claude.js';
 import { changedFiles, git, gitDiff, gitSucceeds } from '../tools/git.js';
 import { matchesGlob } from './conclude.js';
@@ -81,28 +83,21 @@ const applyDeletes = async (
   return plan;
 };
 
-export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<JobOutcome> => {
-  const refused = payload.tools.filter((tool) => !AGENT_TOOLS.includes(tool));
-  if (refused.length > 0) {
-    const message = `the runner does not give the agent the tool(s) ${refused.join(', ')}; it allows only ${AGENT_TOOLS.join(', ')}`;
-    ctx.log(message);
+type Called =
+  | {
+      ok: true;
+      output: Record<string, unknown>;
+      tokens: Record<string, unknown>;
+    }
+  | {
+      ok: false;
+      outcome: JobOutcome;
+    };
 
-    return failure('invalid_output', {
-      message,
-    });
-  }
-
-  const worktree = requireWorktree(payload.execution_id, ctx);
-  const base = payload.base_ref ?? 'HEAD';
-
-  if (payload.base_ref) {
-    ctx.log(`resetting worktree to ${payload.base_ref}`);
-    await git(ctx.exec, worktree, 'reset', '--hard', payload.base_ref);
-    await git(ctx.exec, worktree, 'clean', '-fd');
-  }
-
+/** Runs the agent in `cwd` and reads its JSON answer; shared by the calls with and without a worktree. */
+const callAgent = async (payload: AgentPayload, ctx: JobContext, cwd: string): Promise<Called> => {
   const claude = await ctx.runClaude({
-    cwd: worktree,
+    cwd,
     prompt: payload.prompt,
     tools: payload.tools,
     maxTokens: payload.max_tokens,
@@ -114,6 +109,11 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     ],
     signal: ctx.signal,
     onLine: ctx.log,
+    ...(payload.timeout_s === undefined
+      ? {}
+      : {
+          timeoutMs: payload.timeout_s * 1_000,
+        }),
   });
   const tokens = {
     tokens_in: claude.tokens.in,
@@ -131,8 +131,11 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     ctx.log(claude.message);
 
     return {
-      ...failure(claude.status === 'budget_exceeded' ? 'budget_exceeded' : 'unknown'),
-      ...tokens,
+      ok: false,
+      outcome: {
+        ...failure(claude.status === 'budget_exceeded' ? 'budget_exceeded' : 'unknown'),
+        ...tokens,
+      },
     };
   }
 
@@ -141,12 +144,107 @@ export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<Job
     ctx.log('the agent did not end with a JSON object');
 
     return {
-      ...failure('invalid_output', {
-        text: claude.text,
-      }),
-      ...tokens,
+      ok: false,
+      outcome: {
+        ...failure('invalid_output', {
+          text: claude.text,
+        }),
+        ...tokens,
+      },
     };
   }
+
+  return {
+    ok: true,
+    output,
+    tokens,
+  };
+};
+
+/** The call with no `execution_id`: an empty temporary directory, no git, read-only tools. */
+const agentWithoutWorktree = async (
+  payload: AgentPayload,
+  ctx: JobContext,
+): Promise<JobOutcome> => {
+  const forbidden = [
+    ...payload.tools.filter((tool) => tool === 'Edit' || tool === 'Write').map((t) => `tool ${t}`),
+    ...(payload.allow === undefined
+      ? []
+      : [
+          'allow',
+        ]),
+    ...(payload.delete_allow === undefined
+      ? []
+      : [
+          'delete_allow',
+        ]),
+    ...(payload.base_ref === undefined
+      ? []
+      : [
+          'base_ref',
+        ]),
+  ];
+  if (forbidden.length > 0) {
+    const message = `an agent job without execution_id has no worktree and does not take: ${forbidden.join(', ')}`;
+    ctx.log(message);
+
+    return failure('invalid_output', {
+      message,
+    });
+  }
+
+  await mkdir(ctx.paths.home, {
+    recursive: true,
+  });
+  const dir = await mkdtemp(join(ctx.paths.home, 'agent-'));
+  try {
+    const called = await callAgent(payload, ctx, dir);
+    if (!called.ok) {
+      return called.outcome;
+    }
+
+    return {
+      ok: true,
+      output: called.output,
+      ...called.tokens,
+    };
+  } finally {
+    await rm(dir, {
+      recursive: true,
+      force: true,
+    });
+  }
+};
+
+export const agent = async (payload: AgentPayload, ctx: JobContext): Promise<JobOutcome> => {
+  const refused = payload.tools.filter((tool) => !AGENT_TOOLS.includes(tool));
+  if (refused.length > 0) {
+    const message = `the runner does not give the agent the tool(s) ${refused.join(', ')}; it allows only ${AGENT_TOOLS.join(', ')}`;
+    ctx.log(message);
+
+    return failure('invalid_output', {
+      message,
+    });
+  }
+
+  if (payload.execution_id === undefined) {
+    return agentWithoutWorktree(payload, ctx);
+  }
+
+  const worktree = requireWorktree(payload.execution_id, ctx);
+  const base = payload.base_ref ?? 'HEAD';
+
+  if (payload.base_ref) {
+    ctx.log(`resetting worktree to ${payload.base_ref}`);
+    await git(ctx.exec, worktree, 'reset', '--hard', payload.base_ref);
+    await git(ctx.exec, worktree, 'clean', '-fd');
+  }
+
+  const called = await callAgent(payload, ctx, worktree);
+  if (!called.ok) {
+    return called.outcome;
+  }
+  const { output, tokens } = called;
 
   // The diff only shows a new file once the index knows it. With a merge open the index stays as it
   // is: `git add` would mark the files in conflict as resolved.

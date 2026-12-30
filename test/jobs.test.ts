@@ -1518,6 +1518,237 @@ describe('agent', () => {
   });
 });
 
+describe('agent without a worktree', () => {
+  const tokens = {
+    in: 40,
+    cacheWrite: 2,
+    cacheRead: 7,
+    out: 9,
+  };
+  const directJob = (extra: object = {}) =>
+    job('agent', {
+      prompt: 'answer',
+      tools: [
+        'Read',
+      ],
+      max_tokens: 1000,
+      ...extra,
+    });
+  /** A fake `runClaude` that records the request and the state of its `cwd`. */
+  const recording = (
+    result: Awaited<ReturnType<RunClaude>> = {
+      status: 'completed',
+      text: '{"answer": "ok"}',
+      tokens,
+    },
+  ) => {
+    const seen: {
+      cwd?: string;
+      entries?: string[];
+      timeoutMs?: number;
+      calls: number;
+    } = {
+      calls: 0,
+    };
+    const runClaude: RunClaude = async (request) => {
+      seen.calls += 1;
+      seen.cwd = request.cwd;
+      seen.entries = await readdir(request.cwd);
+      seen.timeoutMs = request.timeoutMs;
+
+      return result;
+    };
+
+    return {
+      seen,
+      runClaude,
+    };
+  };
+  const noGit: Exec = async () => {
+    throw new Error('git must not run without a worktree');
+  };
+
+  it('runs in an empty directory inside the home, without git, and removes it', async () => {
+    const { seen, runClaude } = recording();
+    const ctx = await createContext({
+      runClaude,
+      exec: noGit,
+    });
+
+    const outcome = await executeJob(directJob(), ctx);
+
+    expect(outcome).toMatchObject({
+      ok: true,
+      output: {
+        answer: 'ok',
+      },
+      tokens_in: 40,
+      tokens_cache_write: 2,
+      tokens_cache_read: 7,
+      tokens_out: 9,
+    });
+    expect(outcome).not.toHaveProperty('files_changed');
+    expect(outcome).not.toHaveProperty('diff');
+    expect(seen.entries).toEqual([]);
+    expect(dirname(seen.cwd ?? '')).toBe(ctx.paths.home);
+    expect(existsSync(seen.cwd ?? '')).toBe(false);
+  });
+
+  it.each([
+    [
+      'budget_exceeded',
+      {
+        status: 'budget_exceeded',
+        message: 'over',
+        tokens,
+      } as const,
+      {
+        error_reason: 'budget_exceeded',
+      },
+    ],
+    [
+      'unknown',
+      {
+        status: 'failed',
+        message: 'crashed',
+        tokens,
+      } as const,
+      {
+        error_reason: 'unknown',
+      },
+    ],
+    [
+      'invalid_output',
+      {
+        status: 'completed',
+        text: 'no json here',
+        tokens,
+      } as const,
+      {
+        error_reason: 'invalid_output',
+        output: {
+          text: 'no json here',
+        },
+      },
+    ],
+  ])('removes the directory when the agent fails as %s', async (_name, result, expected) => {
+    const { seen, runClaude } = recording(result);
+    const ctx = await createContext({
+      runClaude,
+      exec: noGit,
+    });
+
+    expect(await executeJob(directJob(), ctx)).toMatchObject({
+      ok: false,
+      ...expected,
+      tokens_in: 40,
+    });
+    expect(existsSync(seen.cwd ?? '')).toBe(false);
+  });
+
+  it('removes the directory when the agent throws', async () => {
+    let cwd = '';
+    const ctx = await createContext({
+      exec: noGit,
+      runClaude: async (request) => {
+        cwd = request.cwd;
+        throw new Error('boom');
+      },
+    });
+
+    expect(await executeJob(directJob(), ctx)).toMatchObject({
+      ok: false,
+      error_reason: 'unknown',
+    });
+    expect(cwd).not.toBe('');
+    expect(existsSync(cwd)).toBe(false);
+  });
+
+  it.each([
+    [
+      'Write',
+      {
+        tools: [
+          'Read',
+          'Write',
+        ],
+      },
+    ],
+    [
+      'Edit',
+      {
+        tools: [
+          'Edit',
+        ],
+      },
+    ],
+    [
+      'allow',
+      {
+        allow: [
+          'src/**',
+        ],
+      },
+    ],
+    [
+      'delete_allow',
+      {
+        delete_allow: [
+          'src/**',
+        ],
+      },
+    ],
+    [
+      'base_ref',
+      {
+        base_ref: 'main',
+      },
+    ],
+  ])('refuses a payload with %s without calling the agent', async (_name, extra) => {
+    const { seen, runClaude } = recording();
+    const ctx = await createContext({
+      runClaude,
+      exec: noGit,
+    });
+
+    expect(await executeJob(directJob(extra), ctx)).toMatchObject({
+      ok: false,
+      error_reason: 'invalid_output',
+    });
+    expect(seen.calls).toBe(0);
+    expect(ctx.lines.length).toBeGreaterThan(0);
+  });
+
+  it('passes timeout_s to Claude Code as timeoutMs', async () => {
+    const { seen, runClaude } = recording();
+    const ctx = await createContext({
+      runClaude,
+      exec: noGit,
+    });
+
+    await executeJob(
+      directJob({
+        timeout_s: 90,
+      }),
+      ctx,
+    );
+
+    expect(seen.timeoutMs).toBe(90_000);
+  });
+
+  it('leaves timeoutMs unset without timeout_s', async () => {
+    const { seen, runClaude } = recording();
+    const ctx = await createContext({
+      runClaude,
+      exec: noGit,
+    });
+
+    await executeJob(directJob(), ctx);
+
+    expect(seen.timeoutMs).toBeUndefined();
+  });
+});
+
 describe('parseAgentJson', () => {
   it.each([
     [

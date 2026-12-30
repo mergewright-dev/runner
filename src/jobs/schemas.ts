@@ -60,10 +60,13 @@ export const prepareSchema = z
   });
 
 export const agentSchema = z.object({
-  ...base,
+  /** Absent: the agent runs in an empty temporary directory, with no git. */
+  execution_id: z.number().int().positive().optional(),
   prompt: z.string().min(1),
   tools: z.array(z.string().min(1)).min(1),
   max_tokens: z.number().int().positive(),
+  /** Overrides the default time limit of the agent call. */
+  timeout_s: z.number().int().positive().optional(),
   base_ref: refName.optional(),
   model: z.string().min(1).optional(),
   /** Globs, relative to the repository, of the files the agent may change; anything else is denied. Absent: no list to apply. */
