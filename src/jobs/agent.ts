@@ -102,6 +102,7 @@ const callAgent = async (payload: AgentPayload, ctx: JobContext, cwd: string): P
     tools: payload.tools,
     maxTokens: payload.max_tokens,
     model: payload.model,
+    effort: payload.effort,
     allow: payload.allow,
     secrets: [
       ctx.paths.config,

@@ -694,6 +694,7 @@ describe('claudeArgs', () => {
           'Edit',
         ],
         model: 'sonnet',
+        effort: 'medium',
         cwd,
       },
       home,
@@ -710,6 +711,22 @@ describe('claudeArgs', () => {
     expect(args.join(' ')).toContain('--permission-mode dontAsk');
     expect(args.join(' ')).toContain('--tools Read,Edit');
     expect(args.join(' ')).toContain('--model sonnet');
+    expect(args.join(' ')).toContain('--effort medium');
+  });
+
+  it('leaves the model and the effort to the machine when the job names neither', () => {
+    const args = claudeArgs(
+      {
+        tools: [
+          'Read',
+        ],
+        cwd,
+      },
+      home,
+    );
+
+    expect(args).not.toContain('--model');
+    expect(args).not.toContain('--effort');
   });
 
   it('scopes the file tools to the worktree, with Write covered by Edit', () => {

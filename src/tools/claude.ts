@@ -11,6 +11,7 @@ export type ClaudeRequest = {
   tools: string[];
   maxTokens: number;
   model?: string;
+  effort?: string;
   /** Globs, relative to the worktree, of the files the agent may change. Absent: any file of the worktree. */
   allow?: string[];
   signal: AbortSignal;
@@ -536,7 +537,7 @@ export const claudeScope = (
 };
 
 export const claudeArgs = (
-  request: Pick<ClaudeRequest, 'tools' | 'model' | 'cwd' | 'allow' | 'secrets'>,
+  request: Pick<ClaudeRequest, 'tools' | 'model' | 'effort' | 'cwd' | 'allow' | 'secrets'>,
   home?: string,
 ): string[] => {
   const { allowed, denied } = claudeScope(
@@ -568,6 +569,12 @@ export const claudeArgs = (
       ? [
           '--model',
           request.model,
+        ]
+      : []),
+    ...(request.effort
+      ? [
+          '--effort',
+          request.effort,
         ]
       : []),
   ];
